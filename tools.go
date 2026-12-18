@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -214,8 +215,8 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 		},
 		{
 			Name: "list_channels",
-			Description: "List every channel and category in a server. Returns id, name, type and parent_id. " +
-				"Channel types: 0=text, 2=voice, 4=category, 5=announcement, 13=stage, 15=forum.",
+			Description: "List every channel and category in a server, grouped under its category, " +
+				"with each channel's ID. Use the IDs with read_messages, send_message and the rest.",
 			InputSchema: schema(map[string]any{"guild_id": guildArg}),
 			Handler: func(args map[string]any) (string, error) {
 				g, err := guild(args)
@@ -226,7 +227,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 				if err != nil {
 					return "", err
 				}
-				return project(raw, "id", "name", "type", "parent_id", "position", "topic", "nsfw"), nil
+				return renderChannelTree(raw), nil
 			},
 		},
 		{
@@ -917,4 +918,103 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 			},
 		},
 	}
+}
+
+// renderChannelTree groups channels under their categories as compact text.
+//
+// The raw JSON for a mid-sized server runs to ~10KB of mostly-unwanted fields,
+// which on a free model tier is a meaningful fraction of a per-minute token
+// budget — enough to turn one question into a rate-limit error. A nested text
+// listing says the same thing in roughly a fifth of the space and is easier for
+// a model to read.
+func renderChannelTree(raw json.RawMessage) string {
+	var chans []struct {
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		Type     int    `json:"type"`
+		Parent   string `json:"parent_id"`
+		Position int    `json:"position"`
+		Topic    string `json:"topic"`
+	}
+	if err := json.Unmarshal(raw, &chans); err != nil {
+		return pretty(raw)
+	}
+
+	kind := func(t int) string {
+		switch t {
+		case 0:
+			return ""
+		case 2:
+			return " [voice]"
+		case 5:
+			return " [announcement]"
+		case 13:
+			return " [stage]"
+		case 15:
+			return " [forum]"
+		case 16:
+			return " [media]"
+		default:
+			return fmt.Sprintf(" [type %d]", t)
+		}
+	}
+
+	type cat struct {
+		name string
+		pos  int
+		id   string
+	}
+	cats := map[string]cat{}
+	for _, c := range chans {
+		if c.Type == 4 {
+			cats[c.ID] = cat{name: c.Name, pos: c.Position, id: c.ID}
+		}
+	}
+
+	children := map[string][]int{} // category id -> indexes
+	var orphans []int
+	for i, c := range chans {
+		if c.Type == 4 {
+			continue
+		}
+		if c.Parent != "" {
+			if _, ok := cats[c.Parent]; ok {
+				children[c.Parent] = append(children[c.Parent], i)
+				continue
+			}
+		}
+		orphans = append(orphans, i)
+	}
+
+	ordered := make([]cat, 0, len(cats))
+	for _, c := range cats {
+		ordered = append(ordered, c)
+	}
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].pos < ordered[j].pos })
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d channels in %d categories.\n", len(chans)-len(cats), len(cats))
+
+	write := func(i int) {
+		c := chans[i]
+		fmt.Fprintf(&b, "  %s%s  (%s)\n", c.Name, kind(c.Type), c.ID)
+	}
+
+	if len(orphans) > 0 {
+		b.WriteString("\nNo category:\n")
+		sort.Slice(orphans, func(a, z int) bool { return chans[orphans[a]].Position < chans[orphans[z]].Position })
+		for _, i := range orphans {
+			write(i)
+		}
+	}
+
+	for _, c := range ordered {
+		fmt.Fprintf(&b, "\n%s  (%s)\n", c.name, c.id)
+		kids := children[c.id]
+		sort.Slice(kids, func(a, z int) bool { return chans[kids[a]].Position < chans[kids[z]].Position })
+		for _, i := range kids {
+			write(i)
+		}
+	}
+	return b.String()
 }

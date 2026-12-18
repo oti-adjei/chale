@@ -34,6 +34,13 @@ first.
 **Per-profile limits.** `LLM_MAX_TOKENS` is global; a small local model and a
 frontier one want different ceilings.
 
+**Token budget awareness.** A free tier of 8,000 tokens/minute is easy to
+exceed: 18 tool schemas plus a channel listing nearly filled it in one request
+before the listing was compacted. chale now honours a provider's retry-after
+rather than failing, but it does not estimate its own request size, trim the
+tool set to what a question plausibly needs, or warn that a configured model's
+limits are tight for the tool surface.
+
 **Health memory.** Fallback is stateless, so a dead first provider is retried on
 every message, paying its latency each time. Remembering a recent failure for a
 few minutes would skip it.

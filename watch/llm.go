@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -24,6 +27,11 @@ import (
 // Splitting Anthropic's results across several messages, or merging OpenAI's
 // into one, is silently wrong rather than an error — so each shape gets its own
 // round-trip code.
+
+// maxRateLimitWait caps how long a single rate-limit wait may be. Beyond this
+// the next provider (or an error) beats leaving someone staring at a typing
+// indicator.
+const maxRateLimitWait = 30 * time.Second
 
 // LLMTool is a tool offered to the model, independent of provider.
 type LLMTool struct {
@@ -110,13 +118,30 @@ func (l *LLM) Complete(ctx context.Context, system string, history []Msg, tools 
 			logf("falling back to %q, which speaks a different wire shape — dropping earlier turns", p.Name)
 		}
 
-		var reply *Reply
-		var err error
-		if p.Shape() == "anthropic" {
-			reply, err = l.completeAnthropic(ctx, p, system, usable, tools)
-		} else {
-			reply, err = l.completeOpenAI(ctx, p, system, usable, tools)
+		call := func() (*Reply, error) {
+			if p.Shape() == "anthropic" {
+				return l.completeAnthropic(ctx, p, system, usable, tools)
+			}
+			return l.completeOpenAI(ctx, p, system, usable, tools)
 		}
+
+		reply, err := call()
+
+		// A rate limit is not a broken provider — it is the provider saying
+		// when to come back, and free tiers hit it routinely. Waiting the
+		// stated delay once is almost always better than failing over, which on
+		// a single-provider setup means not answering at all.
+		var rl *rateLimited
+		if errors.As(err, &rl) && rl.after > 0 && rl.after <= maxRateLimitWait {
+			logf("%s is rate limited; waiting %s as it asked", p.Name, rl.after.Round(time.Second))
+			select {
+			case <-time.After(rl.after + 500*time.Millisecond):
+				reply, err = call()
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+
 		if err == nil {
 			reply.Profile = p
 			return reply, nil
@@ -156,6 +181,33 @@ func lastUserTurn(history []Msg) []Msg {
 	return nil
 }
 
+// rateLimited carries a provider's "come back in N seconds".
+type rateLimited struct {
+	after   time.Duration
+	message string
+}
+
+func (e *rateLimited) Error() string { return e.message }
+
+// retryAfter reads the delay a provider asks for, from the standard header or
+// from the message body. Returns 0 when none is given.
+func retryAfter(resp *http.Response, raw []byte) time.Duration {
+	if v := resp.Header.Get("Retry-After"); v != "" {
+		if secs, err := strconv.ParseFloat(v, 64); err == nil && secs > 0 {
+			return time.Duration(secs * float64(time.Second))
+		}
+	}
+	// Groq and others put it in prose: "Please try again in 16.3575s".
+	if m := retryPattern.FindSubmatch(raw); m != nil {
+		if secs, err := strconv.ParseFloat(string(m[1]), 64); err == nil && secs > 0 {
+			return time.Duration(secs * float64(time.Second))
+		}
+	}
+	return 0
+}
+
+var retryPattern = regexp.MustCompile(`try again in ([0-9.]+)s`)
+
 func (l *LLM) post(ctx context.Context, provider, url string, headers map[string]string, body any, out any) error {
 	payload, err := json.Marshal(body)
 	if err != nil {
@@ -177,6 +229,12 @@ func (l *LLM) post(ctx context.Context, provider, url string, headers map[string
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return err
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return &rateLimited{
+			after:   retryAfter(resp, raw),
+			message: providerError(resp.StatusCode, raw),
+		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return fmt.Errorf("%s", providerError(resp.StatusCode, raw))

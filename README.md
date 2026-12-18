@@ -432,6 +432,15 @@ shape*, not the company: OpenAI, z.ai, Groq, OpenRouter, DeepSeek, Together,
 Mistral and local servers (Ollama, llama.cpp, LM Studio, vLLM) all speak it.
 `anthropic` is the other shape.
 
+### Rate limits
+
+A provider that returns 429 with a retry-after is waited for, once, up to 30
+seconds — a rate limit is the provider saying when to come back, not a broken
+provider, and failing over on a single-provider setup means not answering at
+all. Free tiers hit this routinely: Groq's free tier allows 8,000 tokens per
+minute, which 18 tool schemas plus a server listing can approach in a single
+request.
+
 ### Managing providers
 
 ```sh
