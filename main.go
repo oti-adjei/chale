@@ -47,6 +47,8 @@ func main() {
 		err = cmdSetup()
 	case "doctor":
 		err = cmdDoctor()
+	case "providers":
+		err = cmdProviders(os.Args[2:])
 	case "serve":
 		err = cmdServe()
 	case "call":
@@ -76,6 +78,7 @@ func usage() {
 Usage:
   chale setup              Set everything up from just a bot token
   chale doctor             Check an existing setup and report problems
+  chale providers          Connect, test, reorder or remove model providers
   chale serve              Run as an MCP server over stdio
   chale tools              List available tools
   chale call <tool> [k=v]  Invoke one tool directly, no MCP client needed

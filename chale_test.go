@@ -526,3 +526,138 @@ func TestArgIntAcceptsEveryNumericForm(t *testing.T) {
 		})
 	}
 }
+
+// Editing settings must never cost someone their comments, their ordering, or
+// keys chale does not know about — a config file is something people hand-edit.
+func TestUpdateEnvFilePreservesEverythingElse(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
+	original := `# Discord
+BOT_TOKEN=keep-me
+GUILD_ID=123
+
+# a provider someone added by hand
+LLM_PROFILES=groq
+LLM_GROQ_API_KEY=old-key
+SOMETHING_CHALE_DOES_NOT_KNOW=preserve
+`
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := updateEnvFile(path,
+		map[string]string{"LLM_GROQ_API_KEY": "new-key", "LLM_GROQ_MODEL": "a-model"},
+		[]string{"GUILD_ID"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, _ := os.ReadFile(path)
+	s := string(got)
+
+	for _, want := range []string{
+		"# Discord",                              // comments survive
+		"BOT_TOKEN=keep-me",                      // untouched keys survive
+		"SOMETHING_CHALE_DOES_NOT_KNOW=preserve", // unknown keys survive
+		"# a provider someone added by hand",
+		"LLM_GROQ_API_KEY=new-key", // updated in place
+		"LLM_GROQ_MODEL=a-model",   // appended
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q from:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "GUILD_ID") {
+		t.Errorf("GUILD_ID should have been removed:\n%s", s)
+	}
+	if strings.Contains(s, "old-key") {
+		t.Errorf("the old value should be gone:\n%s", s)
+	}
+	// Updating in place, not appending a duplicate.
+	if strings.Count(s, "LLM_GROQ_API_KEY=") != 1 {
+		t.Errorf("key duplicated:\n%s", s)
+	}
+
+	t.Run("mode stays 0600", func(t *testing.T) {
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o600 {
+			t.Errorf("mode = %v, want 0600 — this file holds secrets", fi.Mode().Perm())
+		}
+	})
+
+	t.Run("creates a missing file", func(t *testing.T) {
+		fresh := filepath.Join(t.TempDir(), "sub", ".env")
+		if err := updateEnvFile(fresh, map[string]string{"A": "1"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(fresh)
+		if err != nil || !strings.Contains(string(b), "A=1") {
+			t.Errorf("got %q, %v", b, err)
+		}
+	})
+}
+
+// Connecting a named provider must migrate away from the flat single-provider
+// variables. Leaving both would create two sources of truth, with the flat set
+// silently ignored once LLM_PROFILES exists.
+func TestSaveProfileMigratesFlatConfig(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CHALE_ENV", filepath.Join(dir, ".env"))
+	path := filepath.Join(dir, ".env")
+
+	if err := os.WriteFile(path, []byte(
+		"BOT_TOKEN=keep\nLLM_PROVIDER=openai\nLLM_BASE_URL=https://old\nLLM_API_KEY=old\nLLM_MODEL=old-model\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("LLM_PROFILES", "")
+	t.Setenv("LLM_API_KEY", "old")
+	if !usingFlatConfig() {
+		t.Fatal("precondition: should be using flat config")
+	}
+
+	if err := saveProfile("groq", "openai", "https://api.groq.com/openai/v1", "newkey", "newmodel"); err != nil {
+		t.Fatal(err)
+	}
+
+	b, _ := os.ReadFile(path)
+	s := string(b)
+	for _, want := range []string{"BOT_TOKEN=keep", "LLM_PROFILES=groq",
+		"LLM_GROQ_API_KEY=newkey", "LLM_GROQ_MODEL=newmodel"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q from:\n%s", want, s)
+		}
+	}
+	for _, gone := range []string{"LLM_API_KEY=old", "LLM_MODEL=old-model", "LLM_BASE_URL=https://old"} {
+		if strings.Contains(s, gone) {
+			t.Errorf("flat key %q should have been migrated away:\n%s", gone, s)
+		}
+	}
+}
+
+// Removing the implicit flat profile must delete the flat keys, not look for
+// prefixed ones that never existed.
+func TestRemoveFlatProfile(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CHALE_ENV", filepath.Join(dir, ".env"))
+	path := filepath.Join(dir, ".env")
+	os.WriteFile(path, []byte("BOT_TOKEN=keep\nLLM_API_KEY=k\nLLM_MODEL=m\n"), 0o600)
+
+	t.Setenv("LLM_PROFILES", "")
+	t.Setenv("LLM_API_KEY", "k")
+
+	if err := removeProfile("default"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	s := string(b)
+	if !strings.Contains(s, "BOT_TOKEN=keep") {
+		t.Error("unrelated settings must survive")
+	}
+	if strings.Contains(s, "LLM_API_KEY") || strings.Contains(s, "LLM_MODEL") {
+		t.Errorf("flat provider keys should be gone:\n%s", s)
+	}
+}

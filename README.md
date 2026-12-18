@@ -417,6 +417,35 @@ shape*, not the company: OpenAI, z.ai, Groq, OpenRouter, DeepSeek, Together,
 Mistral and local servers (Ollama, llama.cpp, LM Studio, vLLM) all speak it.
 `anthropic` is the other shape.
 
+### Managing providers
+
+```sh
+chale providers          # interactive: connect, reconnect, reorder, remove
+chale providers list     # just show what is configured
+chale providers test     # send a real message to each and report
+```
+
+```
+  Model providers
+  ───────────────
+   1) ✓ #1 Groq             connected — llama-3.3-70b-versatile
+   2) ✗ #2 z.ai             connected but failing — Insufficient balance…
+   3) ·    OpenAI           not connected
+   4) ·    Anthropic        not connected
+   5) ·    Ollama (local)   not connected
+
+  1 working. chale tries them in the order shown (#1 first).
+```
+
+Connecting asks for a key, lists the models that key can actually reach, then
+sends a one-token message to prove a completion is served — a model list alone
+is not proof, since providers will happily enumerate their catalogue for an
+account with no balance.
+
+The numbered order is the fallback order, and `[o]` changes it. Settings are
+edited in place, so comments, ordering and any keys chale does not recognise
+survive untouched.
+
 ### More than one provider
 
 `chale-watch` can be given several providers and tries them in order, so one
