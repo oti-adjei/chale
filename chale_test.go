@@ -76,6 +76,7 @@ func TestDestructiveToolsRequireConfirm(t *testing.T) {
 		"kick_member":        {"user_id": "1", "dry_run": false},
 		"ban_member":         {"user_id": "1", "dry_run": false},
 		"remove_member_role": {"user_id": "1", "role_id": "2", "dry_run": false},
+		"delete_role":        {"role_id": "2", "dry_run": false},
 	}
 
 	for _, tool := range tools {

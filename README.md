@@ -73,12 +73,7 @@ git tag -a v0.2.0 -m "..." && git push origin v0.2.0
 
 ### Homebrew
 
-Not published yet. `Formula/chale.rb.template` is ready for a personal tap —
-copy it to `oti-adjei/homebrew-tap` as `Formula/chale.rb` with the version and
-checksums filled in, and `brew install oti-adjei/tap/chale` works.
-
-A plain `brew install chale` means homebrew-core, which has notability
-requirements (stars, forks, watchers), so a tap comes first.
+Planned — see [ROADMAP.md](ROADMAP.md).
 
 ## Set up
 
@@ -245,7 +240,8 @@ chale call delete_channel channel_id=123456789012345678 confirm=true dry_run=fal
 **Write:** `send_message`, `create_channel`, `create_role`, `add_member_role`
 
 **Destructive** — these require `dry_run=false` **and** `confirm=true`:
-`remove_member_role`, `delete_channel`, `delete_message`, `kick_member`, `ban_member`
+`remove_member_role`, `delete_role`, `delete_channel`, `delete_message`,
+`kick_member`, `ban_member`
 
 Everything under Write and Destructive previews by default.
 
@@ -273,19 +269,19 @@ Everything under Write and Destructive previews by default.
 
 | Piece | State |
 |---|---|
-| `chale serve` — MCP server, 15 tools | Working |
+| `chale serve` — MCP server, 16 tools | Working; create/post/read/delete verified against a live server |
 | `site/` — landing page | Built, deploys as static HTML |
 | `bot/` — slash commands | Built, not deployed (optional second project) |
 | `watch/` — gateway bot, DM conversation | Built, needs a live token to verify |
 | Blueprint apply | Planned |
 
-Nothing has been run against a real Discord server yet: everything is verified
-against the protocol layer, stubbed HTTP servers, and the real MCP binary.
+The MCP server has been exercised against a real Discord server: creating a
+channel, posting to it, reading the message back, creating a role with a
+specific colour, and deleting both — including a live check that a message
+containing `@everyone` comes back from Discord with `mention_everyone: false`.
+`chale-watch` has not yet held a real gateway connection.
 
-Blueprint apply — declarative server structure with a diff you approve before
-anything changes — is ported from
-[chrysalis-blueprint](https://github.com/oti-adjei/chrysalis-blueprint), which
-went straight to deleting with no dry run.
+See [ROADMAP.md](ROADMAP.md) for what is planned.
 
 ## Repository layout
 

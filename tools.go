@@ -637,6 +637,40 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 			},
 		},
 		{
+			Name: "delete_role",
+			Description: "Permanently delete a role. Members lose it immediately. Destructive and " +
+				"irreversible: requires dry_run=false and confirm=true.",
+			InputSchema: schema(map[string]any{
+				"guild_id": guildArg,
+				"role_id":  str("Role ID to delete."),
+				"confirm":  boolp("Must be true. Set it only when the user explicitly asked to delete this role."),
+				"dry_run":  dryRunField(),
+			}, "role_id", "confirm"),
+			Handler: func(args map[string]any) (string, error) {
+				g, err := guild(args)
+				if err != nil {
+					return "", err
+				}
+				role, err := required(args, "role_id")
+				if err != nil {
+					return "", err
+				}
+				target := name.role(g, role)
+				if isDryRun(args) {
+					return preview(fmt.Sprintf("Would permanently delete %s from %s. Every member holding it loses it.\nThis cannot be undone.",
+						target, name.guild(g)), "and confirm=true"), nil
+				}
+				if err := confirmed(args, "deleting a role"); err != nil {
+					return "", err
+				}
+				if _, err := d.do(http.MethodDelete,
+					fmt.Sprintf("/guilds/%s/roles/%s", url.PathEscape(g), url.PathEscape(role)), nil); err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("Deleted %s. This cannot be undone.", target), nil
+			},
+		},
+		{
 			Name:        "delete_message",
 			Description: "Delete a single message. Destructive: requires confirm=true.",
 			InputSchema: schema(map[string]any{
