@@ -532,19 +532,19 @@
     <div class="term">
       <div class="term-bar"><i></i><i></i><i></i><span>chale call</span></div>
 <pre><span class="c"># works from any shell — no AI client required</span>
-<span class="p">$</span> chale call read_messages channel_id=820144..91 limit=3
+<span class="p">$</span> chale call read_messages channel_id=1044065..12 limit=3
 
 3 message(s), newest first:
 
 [2026-12-18T09:14:22Z] kojo (msg 1317..04)
-  chale, the deploy go fail again?
+  anyone seen this build error before?
 
 [2026-12-18T09:12:08Z] ama (msg 1317..77)
-  i dey look am now
+  paste am make I look
 
-<span class="p">$</span> chale call send_message channel_id=820144..91 \
-    content=<span class="ok">"rollback done — we dey live again"</span>
-Sent to channel 820144..91 (message ID 1317..92).</pre>
+<span class="p">$</span> chale call send_message channel_id=1044065..12 \
+    content=<span class="ok">"fixed — pull latest and try again"</span> dry_run=false
+Sent to channel 1044065..12 (message ID 1317..92).</pre>
     </div>
   </div>
 </section>
@@ -710,14 +710,14 @@ Sent to channel 820144..91 (message ID 1317..92).</pre>
 
 Bot is in 2 server(s):
 
-  Hobby HQ
-      id: 8201447..91   [<span class="ok">allowlisted</span>]
+  HungryBears
+      id: 1044065..06   [<span class="ok">allowlisted</span>]
   Client Project
       id: 9933012..04   [<span class="no">NOT allowlisted — chale will refuse to act here</span>]
 
 <span class="p">$</span> chale call list_channels guild_id=9933012..04
 <span class="no">chale: server 9933012..04 is not allowlisted.</span>
-      chale may only act on: 8201447..91.
+      chale may only act on: 1044065..06.
       <span class="c">To permit it, add the ID to CHALE_GUILDS or set CHALE_GUILDS=all</span></pre>
     </div>
     <p class="lede" style="margin-top:22px">
@@ -739,25 +739,26 @@ Bot is in 2 server(s):
 
     <div class="term">
       <div class="term-bar"><i></i><i></i><i></i><span>dry run → apply</span></div>
-<pre><span class="p">$</span> chale call send_message channel_id=8201447..91     content=<span class="ok">"rollback done — we dey live again"</span>
+<pre><span class="p">$</span> chale call send_message channel_id=1044065..12 \
+    content=<span class="ok">"fixed — pull latest and try again"</span>
 
 <span class="c">DRY RUN — nothing was changed.</span>
 
-Would post to <span class="ok">#deploys</span> (8201447..91):
+Would post to <span class="ok">#bug-reports</span> (1044065..12):
 
-  rollback done — we dey live again
+  fixed — pull latest and try again
 
 <span class="c">To apply this, re-issue the same call with dry_run=false.</span>
 
 <span class="p">$</span> <span class="c">… same call + dry_run=false</span>
-<span class="ok">✓</span> Sent to channel 8201447..91 (message ID 1317..92).</pre>
+<span class="ok">✓</span> Sent to channel 1044065..12 (message ID 1317..92).</pre>
     </div>
 
     <div class="cols">
       <div>
         <h3>Previews name the target</h3>
         <p>
-          <code>#deploys</code>, <code>@Moderator</code>, <code>kojo</code> — resolved from the ID you
+          <code>#bug-reports</code>, <code>@Moderator</code>, <code>kojo</code> — resolved from the ID you
           passed. A wrong ID shows up <em>before</em> you act on it instead of after.
         </p>
       </div>
@@ -863,7 +864,7 @@ Would post to <span class="ok">#deploys</span> (8201447..91):
 <span class="p">$</span> go build -o chale .
 <span class="p">$</span> cp .env.example .env   <span class="c"># add BOT_TOKEN and GUILD_ID</span>
 <span class="p">$</span> chale call list_channels
-<span class="ok">✓</span> 24 channels across 6 categories
+<span class="ok">✓</span> 54 channels across 8 categories
 
 <span class="c"># then point any MCP client at it</span>
 {

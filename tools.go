@@ -181,7 +181,11 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 					if cfg.Allowed(g.ID) {
 						status = "allowlisted"
 					}
-					fmt.Fprintf(&b, "  %-24s %s\n      id: %s   [%s]\n", g.Name, "", g.ID, status)
+					owner := ""
+					if g.Owner {
+						owner = "  (you own it)"
+					}
+					fmt.Fprintf(&b, "  %s%s\n      id: %s   [%s]\n", g.Name, owner, g.ID, status)
 				}
 				fmt.Fprintf(&b, "\nReachable: %s\n", describeAllowed(cfg))
 				return b.String(), nil
