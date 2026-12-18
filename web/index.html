@@ -1,0 +1,957 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>chale — a Discord bot over MCP</title>
+<meta name="description" content="A Discord bot any AI assistant can drive, over the Model Context Protocol. One static Go binary, zero dependencies, dry run by default.">
+<meta name="theme-color" content="#ffc400" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141019" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://chale.vercel.app/">
+
+<meta property="og:type" content="website">
+<meta property="og:title" content="chale — a Discord bot over MCP">
+<meta property="og:description" content="Your mate inside the Discord server. Zero dependencies, dry run by default, and servers you pick.">
+<meta property="og:url" content="https://chale.vercel.app/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="chale — a Discord bot over MCP">
+<meta name="twitter:description" content="Your mate inside the Discord server. Zero dependencies, dry run by default, and servers you pick.">
+
+<script>
+  // Apply a saved theme before first paint, so someone who chose dark does not
+  // get a flash of the light page.
+  (function () {
+    try {
+      var t = localStorage.getItem("chale-theme");
+      if (t === "light" || t === "dark") {
+        document.documentElement.setAttribute("data-theme", t);
+      }
+    } catch (e) { /* private window: fall through to following the OS */ }
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=JetBrains+Mono:wght@400;700&family=Public+Sans:ital,wght@0,400;0,500;0,700;1,400&display=swap">
+<style>
+  /* ---- reset (the Artifact host used to supply this) ---- */
+  html { color-scheme: light dark; }
+  body { margin: 0; }
+  img, svg, video { max-width: 100%; height: auto; }
+  [hidden] { display: none !important; }
+  button { font: inherit; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+  /* ---- tokens: complete light palette on bare :root ---- */
+  :root {
+    --sun:      #ffc400;
+    --sun-deep: #b88c00;
+    --kola:     #e8006f;
+    --lagoon:   #00857c;
+    --ink:      #1a1024;
+    --ground:   #ffffff;
+    --raise:    #faf7fb;
+    --body:     #44384f;
+    --muted:    #6d6178;
+    --rule:     #e6e0ea;
+    --slab-ink: #1a1024;
+    --term-bg:  #1a1024;
+    --term-fg:  #f3eef7;
+
+    --display: "Bricolage Grotesque", "Trebuchet MS", sans-serif;
+    --text: "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --sun:      #ffcf2e;
+      --sun-deep: #ffdd6b;
+      --kola:     #ff4d96;
+      --lagoon:   #2fc7b8;
+      --ink:      #f6f2f9;
+      --ground:   #141019;
+      --raise:    #1e1826;
+      --body:     #c6bcd0;
+      --muted:    #928a9c;
+      --rule:     #2e2639;
+      --slab-ink: #130d1a;
+      --term-bg:  #0d0a12;
+      --term-fg:  #f3eef7;
+    }
+  }
+  :root[data-theme="dark"] {
+    --sun:      #ffcf2e;
+    --sun-deep: #ffdd6b;
+    --kola:     #ff4d96;
+    --lagoon:   #2fc7b8;
+    --ink:      #f6f2f9;
+    --ground:   #141019;
+    --raise:    #1e1826;
+    --body:     #c6bcd0;
+    --muted:    #928a9c;
+    --rule:     #2e2639;
+    --slab-ink: #130d1a;
+    --term-bg:  #0d0a12;
+    --term-fg:  #f3eef7;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  body {
+    background: var(--ground);
+    color: var(--body);
+    font-family: var(--text);
+    font-size: 17px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    max-width: 1080px;
+    margin-inline: auto;
+    padding-inline: clamp(20px, 5vw, 56px);
+  }
+
+  h1, h2, h3 { font-family: var(--display); color: var(--ink); text-wrap: balance; margin: 0; }
+  p { margin: 0; }
+  a { color: inherit; }
+
+  /* ===================== hero slab ===================== */
+  .slab {
+    background: var(--sun);
+    color: var(--slab-ink);
+    border-bottom: 3px solid var(--slab-ink);
+  }
+  .slab .wrap { padding-block: clamp(44px, 8vw, 86px) clamp(36px, 6vw, 64px); }
+
+  .wordmark {
+    font-family: var(--display);
+    font-weight: 800;
+    font-size: clamp(68px, 17vw, 168px);
+    line-height: 0.82;
+    letter-spacing: -0.045em;
+    color: var(--slab-ink);
+    margin: 0;
+  }
+  .say {
+    font-family: var(--mono);
+    font-size: 13px;
+    letter-spacing: 0.02em;
+    color: var(--slab-ink);
+    opacity: 0.72;
+    margin-top: 14px;
+  }
+  .thesis {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: clamp(21px, 3.4vw, 31px);
+    line-height: 1.24;
+    letter-spacing: -0.015em;
+    max-width: 19ch;
+    margin-top: 26px;
+    color: var(--slab-ink);
+  }
+  .gloss {
+    max-width: 48ch;
+    margin-top: 16px;
+    font-size: 16.5px;
+    color: var(--slab-ink);
+    opacity: 0.8;
+  }
+
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 0;
+    margin-top: 34px;
+    border-top: 2px solid var(--slab-ink);
+    padding-top: 18px;
+  }
+  .fact { flex: 1 1 150px; padding-right: 18px; }
+  .fact b {
+    display: block;
+    font-family: var(--display);
+    font-weight: 800;
+    font-size: 27px;
+    line-height: 1.05;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums;
+    color: var(--slab-ink);
+  }
+  .fact span {
+    font-family: var(--mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    opacity: 0.68;
+  }
+
+  /* ===================== sections ===================== */
+  section > .wrap { padding-block: clamp(46px, 7vw, 78px); }
+  section + section > .wrap { border-top: 1px solid var(--rule); }
+
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    color: var(--muted);
+    margin-bottom: 14px;
+  }
+  h2 {
+    font-weight: 800;
+    font-size: clamp(27px, 4.4vw, 40px);
+    line-height: 1.08;
+    letter-spacing: -0.03em;
+    max-width: 17ch;
+  }
+  .lede {
+    max-width: 62ch;
+    margin-top: 16px;
+    font-size: 17.5px;
+  }
+  .cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 30px 40px;
+    margin-top: 38px;
+  }
+  .cols h3 {
+    font-weight: 800;
+    font-size: 18px;
+    letter-spacing: -0.01em;
+    margin-bottom: 7px;
+  }
+  .cols p { font-size: 15.5px; color: var(--body); }
+
+  code, .mono { font-family: var(--mono); }
+  p code, li code, td code, dd code {
+    font-size: 0.86em;
+    background: var(--raise);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 1px 5px;
+    color: var(--ink);
+    word-break: break-word;
+  }
+
+  /* ===================== terminal ===================== */
+  .term {
+    margin-top: 32px;
+    background: var(--term-bg);
+    color: var(--term-fg);
+    border-radius: 7px;
+    overflow: hidden;
+    border: 1px solid var(--rule);
+  }
+  .term-bar {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 10px 14px;
+    border-bottom: 1px solid rgba(255,255,255,0.1);
+  }
+  .term-bar i {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: rgba(255,255,255,0.22);
+  }
+  .term-bar i:first-child { background: var(--sun); }
+  .term-bar span {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    color: rgba(255,255,255,0.5);
+    margin-left: 6px;
+  }
+  .term pre {
+    margin: 0;
+    padding: 18px 16px 20px;
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.75;
+    overflow-x: auto;
+    tab-size: 2;
+  }
+  .term .p  { color: var(--sun); }
+  .term .c  { color: rgba(243,238,247,0.44); }
+  .term .ok { color: #7fd6a4; }
+  .term .no { color: #ff7ba8; }
+
+  /* ===================== tool tiers ===================== */
+  .tiers { display: grid; gap: 2px; margin-top: 38px; background: var(--rule); border: 1px solid var(--rule); }
+  .tier { background: var(--ground); padding: 22px clamp(16px, 2.5vw, 26px); display: grid; gap: 14px; grid-template-columns: minmax(0, 210px) minmax(0, 1fr); }
+  .tier-head { display: flex; flex-direction: column; gap: 5px; }
+  .tier-name {
+    font-family: var(--display);
+    font-weight: 800;
+    font-size: 19px;
+    letter-spacing: -0.015em;
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .dot { width: 11px; height: 11px; border-radius: 50%; flex: none; }
+  .tier-note { font-size: 13.5px; color: var(--muted); max-width: 26ch; }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; align-content: start; }
+  .chip {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    padding: 4px 9px;
+    border-radius: 4px;
+    border: 1px solid var(--rule);
+    background: var(--raise);
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .t-read  .dot { background: var(--lagoon); }
+  .t-read  .chip { border-color: color-mix(in srgb, var(--lagoon) 40%, var(--rule)); }
+  .t-write .dot { background: var(--sun); }
+  .t-write .chip { border-color: color-mix(in srgb, var(--sun-deep) 45%, var(--rule)); }
+  .t-dest  .dot { background: var(--kola); }
+  .t-dest  .chip { border-color: color-mix(in srgb, var(--kola) 40%, var(--rule)); color: var(--ink); }
+  .t-dest  .chip::after { content: " · 2 gates"; color: var(--kola); font-weight: 700; }
+  .t-write .chip::after { content: " · preview"; color: var(--sun-deep); font-weight: 700; }
+
+  /* ===================== the bug ===================== */
+  .bug {
+    margin-top: 36px;
+    border: 2px solid var(--kola);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .bug-top {
+    background: var(--kola);
+    color: #fff;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    padding: 8px 16px;
+  }
+  .bug-body { padding: 22px 16px; display: grid; gap: 18px; }
+  .digits { display: grid; gap: 12px; }
+  .drow { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+  .dlabel {
+    font-family: var(--mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--muted);
+  }
+  .dval {
+    font-family: var(--mono);
+    font-size: clamp(15px, 3.6vw, 25px);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+    overflow-x: auto;
+    white-space: nowrap;
+    padding-bottom: 2px;
+  }
+  .dval mark {
+    background: color-mix(in srgb, var(--kola) 22%, transparent);
+    color: var(--kola);
+    padding: 0 2px;
+    border-radius: 2px;
+  }
+  .dval.good mark { background: color-mix(in srgb, var(--lagoon) 22%, transparent); color: var(--lagoon); }
+  .bug-note { font-size: 15.5px; max-width: 60ch; }
+  .bug-note strong { color: var(--ink); }
+
+  /* ===================== tables ===================== */
+  .tablewrap { overflow-x: auto; margin-top: 30px; }
+  table { border-collapse: collapse; width: 100%; min-width: 440px; font-size: 15.5px; }
+  th, td { text-align: left; padding: 11px 16px 11px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--muted);
+    border-bottom: 2px solid var(--ink);
+  }
+  td:first-child { color: var(--ink); font-weight: 500; padding-right: 28px; }
+
+  /* ===================== ceiling diagram ===================== */
+  .ceiling { margin-top: 32px; display: grid; gap: 0; max-width: 460px; }
+  .rank {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    padding: 10px 14px;
+    border: 1px solid var(--rule);
+    border-bottom: none;
+    font-size: 15px;
+    color: var(--muted);
+    background: var(--ground);
+  }
+  .rank:last-child { border-bottom: 1px solid var(--rule); }
+  .rank em {
+    font-family: var(--mono);
+    font-style: normal;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    opacity: 0.8;
+  }
+  .rank.me {
+    background: var(--sun);
+    color: var(--slab-ink);
+    border-color: var(--slab-ink);
+    font-weight: 700;
+    font-family: var(--display);
+  }
+  .rank.me em { opacity: 1; font-weight: 700; }
+  .rank.locked { text-decoration-line: line-through; text-decoration-color: var(--kola); text-decoration-thickness: 2px; }
+
+  /* ===================== status ===================== */
+  .status { display: grid; gap: 1px; margin-top: 34px; background: var(--rule); border: 1px solid var(--rule); }
+  .srow { background: var(--ground); padding: 17px clamp(14px, 2vw, 22px); display: grid; grid-template-columns: minmax(0, 118px) minmax(0, 1fr); gap: 14px; align-items: start; }
+  .pill {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    padding: 4px 8px;
+    border-radius: 3px;
+    justify-self: start;
+    white-space: nowrap;
+  }
+  .pill.on   { background: var(--lagoon); color: #fff; }
+  .pill.off  { background: var(--raise); color: var(--muted); border: 1px solid var(--rule); }
+  .pill.next { background: var(--sun); color: var(--slab-ink); }
+  .srow h3 { font-family: var(--display); font-weight: 800; font-size: 16.5px; margin-bottom: 4px; }
+  .srow p { font-size: 15px; }
+
+  /* ===================== theme toggle ===================== */
+  .themer {
+    position: fixed;
+    top: 14px;
+    right: 14px;
+    z-index: 20;
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--ground);
+    border: 2px solid var(--slab-ink);
+    box-shadow: 0 2px 10px rgba(26, 16, 36, 0.14);
+  }
+  .themer button {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    border: none;
+    background: none;
+    color: var(--muted);
+    padding: 5px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    line-height: 1.4;
+  }
+  .themer button:hover { color: var(--ink); }
+  .themer button[aria-pressed="true"] {
+    background: var(--sun);
+    color: var(--slab-ink);
+  }
+  .themer button:focus-visible { outline: 2px solid var(--kola); outline-offset: 2px; }
+  @media (max-width: 560px) {
+    .themer { top: auto; bottom: 12px; right: 12px; }
+  }
+
+  footer { border-top: 3px solid var(--ink); }
+  .repo {
+    color: var(--ink);
+    text-decoration-color: var(--sun-deep);
+    text-underline-offset: 3px;
+    text-decoration-thickness: 2px;
+  }
+  .repo:hover { color: var(--kola); text-decoration-color: var(--kola); }
+  .repo:focus-visible { outline: 2px solid var(--kola); outline-offset: 3px; border-radius: 2px; }
+  footer .wrap { padding-block: 30px 44px; display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: baseline; justify-content: space-between; }
+  footer .mono { font-size: 12.5px; color: var(--muted); letter-spacing: 0.04em; }
+
+  @media (max-width: 620px) {
+    .tier, .srow { grid-template-columns: minmax(0, 1fr); }
+    .tier-note { max-width: none; }
+  }
+</style>
+</head>
+<body>
+<div class="themer" role="group" aria-label="Colour theme">
+  <button type="button" id="theme-light" data-set="light" aria-pressed="false">Light</button>
+  <button type="button" id="theme-system" data-set="system" aria-pressed="true">Auto</button>
+  <button type="button" id="theme-dark" data-set="dark" aria-pressed="false">Dark</button>
+</div>
+
+<header class="slab">
+  <div class="wrap">
+    <h1 class="wordmark">chale</h1>
+    <p class="say">/ˈtʃa.leɪ/ &nbsp;·&nbsp; Ghanaian Pidgin: <em>friend, mate</em></p>
+    <p class="thesis">Your mate inside the Discord server.</p>
+    <p class="gloss">
+      A Discord bot that any AI assistant can drive, over the Model Context Protocol.
+      One static Go binary, no dependencies, and destructive actions it refuses to take
+      unless you say so plainly.
+    </p>
+
+    <div class="facts">
+      <div class="fact"><b>0</b><span>dependencies</span></div>
+      <div class="fact"><b>15</b><span>tools</span></div>
+      <div class="fact"><b>1</b><span>static binary</span></div>
+      <div class="fact"><b>31</b><span>tests passing</span></div>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <p class="eyebrow">What it is</p>
+    <h2>Ask for something. It happens in your server.</h2>
+    <p class="lede">
+      chale exposes your Discord server as a set of tools an AI assistant can call — read a
+      channel, summarise a conversation, post a reply, spin up a category, hand someone a role.
+      You talk to your assistant; chale does the Discord part.
+    </p>
+
+    <div class="term">
+      <div class="term-bar"><i></i><i></i><i></i><span>chale call</span></div>
+<pre><span class="c"># works from any shell — no AI client required</span>
+<span class="p">$</span> chale call read_messages channel_id=820144..91 limit=3
+
+3 message(s), newest first:
+
+[2026-12-18T09:14:22Z] kojo (msg 1317..04)
+  chale, the deploy go fail again?
+
+[2026-12-18T09:12:08Z] ama (msg 1317..77)
+  i dey look am now
+
+<span class="p">$</span> chale call send_message channel_id=820144..91 \
+    content=<span class="ok">"rollback done — we dey live again"</span>
+Sent to channel 820144..91 (message ID 1317..92).</pre>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="eyebrow">Tools</p>
+    <h2>Fifteen tools, sorted by what they can cost you.</h2>
+    <p class="lede">
+      Reading is free. Writing is visible to your members. Deleting and banning are hard to walk
+      back. Each tier gets a gate matched to what it costs you — not one blanket rule, and not a
+      hope that nothing goes wrong.
+    </p>
+
+    <div class="tiers">
+      <div class="tier t-read">
+        <div class="tier-head">
+          <div class="tier-name"><span class="dot"></span>Read</div>
+          <p class="tier-note">Changes nothing. Safe to hand over freely.</p>
+        </div>
+        <div class="chips">
+          <span class="chip">list_servers</span>
+          <span class="chip">get_server</span>
+          <span class="chip">list_channels</span>
+          <span class="chip">read_messages</span>
+          <span class="chip">list_roles</span>
+          <span class="chip">list_members</span>
+        </div>
+      </div>
+
+      <div class="tier t-write">
+        <div class="tier-head">
+          <div class="tier-name"><span class="dot"></span>Write</div>
+          <p class="tier-note">Previews first. Needs <code>dry_run=false</code> to land.</p>
+        </div>
+        <div class="chips">
+          <span class="chip">send_message</span>
+          <span class="chip">create_channel</span>
+          <span class="chip">create_role</span>
+          <span class="chip">add_member_role</span>
+        </div>
+      </div>
+
+      <div class="tier t-dest">
+        <div class="tier-head">
+          <div class="tier-name"><span class="dot"></span>Destructive</div>
+          <p class="tier-note">Needs <code>dry_run=false</code> <em>and</em> <code>confirm=true</code>.</p>
+        </div>
+        <div class="chips">
+          <span class="chip">delete_channel</span>
+          <span class="chip">delete_message</span>
+          <span class="chip">kick_member</span>
+          <span class="chip">ban_member</span>
+          <span class="chip">remove_member_role</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="eyebrow">Safety</p>
+    <h2>Five things chale will not do.</h2>
+
+    <div class="cols">
+      <div>
+        <h3>Change anything on the first call</h3>
+        <p>
+          Mutating tools preview by default. You get a description of what would happen, and the
+          server is untouched until you pass <code>dry_run=false</code>.
+        </p>
+      </div>
+      <div>
+        <h3>Wander into another server</h3>
+        <p>
+          Only allowlisted servers are reachable. With <code>CHALE_GUILDS</code> unset that's exactly
+          one — and a call elsewhere is refused before it hits the network.
+        </p>
+      </div>
+      <div>
+        <h3>Guess at a delete</h3>
+        <p>
+          <code>confirm=true</code> is a required schema field on all five destructive tools, so an
+          assistant can't fire one off as a side effect of a vague instruction. A refused call never
+          reaches the network.
+        </p>
+      </div>
+      <div>
+        <h3>Ping everyone</h3>
+        <p>
+          <code>send_message</code> hardcodes <code>allowed_mentions.parse&nbsp;=&nbsp;["users"]</code>.
+          No message chale sends can trigger <code>@everyone</code>, <code>@here</code>, or a role ping —
+          whatever the text says.
+        </p>
+      </div>
+      <div>
+        <h3>Act on the wrong channel</h3>
+        <p>
+          Discord IDs are 64-bit and exceed what a float can hold exactly. chale decodes every
+          argument as <code>json.Number</code> so IDs stay literal. See below — this one was a real bug.
+        </p>
+      </div>
+      <div>
+        <h3>Outrank you</h3>
+        <p>
+          Discord itself forbids a bot from touching any role above its own. Park chale's role low
+          and that ceiling caps the blast radius, no matter what the code tries.
+        </p>
+      </div>
+    </div>
+
+    <div class="bug">
+      <div class="bug-top">Caught in testing · regression test now pins it</div>
+      <div class="bug-body">
+        <div class="digits">
+          <div class="drow">
+            <span class="dlabel">Channel ID you passed</span>
+            <span class="dval good">12345678901234567<mark>89</mark></span>
+          </div>
+          <div class="drow">
+            <span class="dlabel">What a float64 round-trip returns</span>
+            <span class="dval">12345678901234568<mark>00</mark></span>
+          </div>
+        </div>
+        <p class="bug-note">
+          Eleven digits of agreement, then a quiet drift. No error, no warning — just a valid-looking
+          ID pointing at <strong>something else entirely</strong>. On <code>read_messages</code> you get
+          the wrong channel's history. On <code>delete_channel</code> you delete the wrong channel.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="eyebrow">Scope</p>
+    <h2>It reaches the servers you pick. Nothing else.</h2>
+    <p class="lede">
+      A bot token doesn't open your whole account. Discord starts the bot in
+      <strong>zero</strong> servers and it can't add itself — someone with <em>Manage Server</em> has to
+      invite it. Of the servers it's in, chale adds a second fence: an allowlist, the same shape as
+      granting a token a subset of your repositories.
+    </p>
+
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr><th>CHALE_GUILDS</th><th>Reachable</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>unset</code></td><td>Only the one server in <code>GUILD_ID</code> — the default</td></tr>
+          <tr><td><code>id1,id2</code></td><td>Only those servers</td></tr>
+          <tr><td><code>all</code></td><td>Every server the bot was invited to</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="term">
+      <div class="term-bar"><i></i><i></i><i></i><span>scope</span></div>
+<pre><span class="p">$</span> chale call list_servers
+
+Bot is in 2 server(s):
+
+  Hobby HQ
+      id: 8201447..91   [<span class="ok">allowlisted</span>]
+  Client Project
+      id: 9933012..04   [<span class="no">NOT allowlisted — chale will refuse to act here</span>]
+
+<span class="p">$</span> chale call list_channels guild_id=9933012..04
+<span class="no">chale: server 9933012..04 is not allowlisted.</span>
+      chale may only act on: 8201447..91.
+      <span class="c">To permit it, add the ID to CHALE_GUILDS or set CHALE_GUILDS=all</span></pre>
+    </div>
+    <p class="lede" style="margin-top:22px">
+      That refusal happens <strong>before any request leaves the process</strong>. The error names what
+      is reachable and how to widen it, rather than failing silently.
+    </p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="eyebrow">Dry run</p>
+    <h2>Nothing changes on the first call.</h2>
+    <p class="lede">
+      Every tool that writes previews instead of acting. You see exactly what would happen — with
+      real names, not just IDs — and nothing moves until you re-issue the call with
+      <code>dry_run=false</code>.
+    </p>
+
+    <div class="term">
+      <div class="term-bar"><i></i><i></i><i></i><span>dry run → apply</span></div>
+<pre><span class="p">$</span> chale call send_message channel_id=8201447..91     content=<span class="ok">"rollback done — we dey live again"</span>
+
+<span class="c">DRY RUN — nothing was changed.</span>
+
+Would post to <span class="ok">#deploys</span> (8201447..91):
+
+  rollback done — we dey live again
+
+<span class="c">To apply this, re-issue the same call with dry_run=false.</span>
+
+<span class="p">$</span> <span class="c">… same call + dry_run=false</span>
+<span class="ok">✓</span> Sent to channel 8201447..91 (message ID 1317..92).</pre>
+    </div>
+
+    <div class="cols">
+      <div>
+        <h3>Previews name the target</h3>
+        <p>
+          <code>#deploys</code>, <code>@Moderator</code>, <code>kojo</code> — resolved from the ID you
+          passed. A wrong ID shows up <em>before</em> you act on it instead of after.
+        </p>
+      </div>
+      <div>
+        <h3>On by default, not opt-in</h3>
+        <p>
+          A wrong single-shot write is already visible to your members by the time you notice. The
+          safe path has to be the one you get without asking.
+        </p>
+      </div>
+      <div>
+        <h3>Reads aren't gated</h3>
+        <p>
+          Previewing a read would be pointless, so the five read tools don't advertise
+          <code>dry_run</code> at all. There's a test that keeps it that way.
+        </p>
+      </div>
+      <div>
+        <h3>Deleting needs both gates</h3>
+        <p>
+          Destructive tools require <code>dry_run=false</code> <em>and</em> <code>confirm=true</code>.
+          Two separate assertions of intent, not one.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="eyebrow">Portability</p>
+    <h2>Not built for one assistant.</h2>
+    <p class="lede">
+      chale speaks standard MCP, so anything MCP-capable can drive it — Claude Code, Claude Desktop,
+      Cursor, Zed, Continue, or your own code on an MCP SDK. Two choices keep it that way.
+    </p>
+
+    <div class="cols">
+      <div>
+        <h3>Versions are negotiated</h3>
+        <p>
+          chale supports <code>2024-11-05</code>, <code>2025-03-26</code> and <code>2025-06-18</code>,
+          and echoes back whichever the client asks for. Clients pinned to an older revision keep
+          working instead of breaking on a hardcoded version.
+        </p>
+      </div>
+      <div>
+        <h3>The transport is swappable</h3>
+        <p>
+          Requests run through a plain <code>handle(request)&nbsp;→&nbsp;response</code> core. stdio is
+          one driver over it; MCP's Streamable HTTP transport drops in without touching a single tool.
+        </p>
+      </div>
+      <div>
+        <h3>And it runs without any of them</h3>
+        <p>
+          <code>chale call</code> invokes any tool straight from a shell — cron, CI, a Makefile. No MCP
+          client in the picture at all.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="eyebrow">Setup</p>
+    <h2>A bot token, and only the permissions you mean.</h2>
+    <p class="lede">
+      Create an application in Discord's Developer Portal, copy the bot token, and invite it with the
+      narrowest permission set that does your job. That invite — not chale's code — is the real
+      security boundary.
+    </p>
+
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr><th>If you want to</th><th>Grant</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Read channels and history</td><td><code>View Channels</code>, <code>Read Message History</code></td></tr>
+          <tr><td>Post messages</td><td><code>Send Messages</code></td></tr>
+          <tr><td>Create or delete channels</td><td><code>Manage Channels</code></td></tr>
+          <tr><td>Create and assign roles</td><td><code>Manage Roles</code></td></tr>
+          <tr><td>Kick or ban</td><td><code>Kick Members</code>, <code>Ban Members</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p class="eyebrow" style="margin-top:44px">Role hierarchy is a hard ceiling</p>
+    <div class="ceiling">
+      <div class="rank locked"><span>Owner</span><em>out of reach</em></div>
+      <div class="rank locked"><span>Admin</span><em>out of reach</em></div>
+      <div class="rank locked"><span>Moderator</span><em>out of reach</em></div>
+      <div class="rank me"><span>chale</span><em>you are here</em></div>
+      <div class="rank"><span>Member</span><em>can modify</em></div>
+      <div class="rank"><span>Newcomer</span><em>can modify</em></div>
+    </div>
+
+    <div class="term">
+      <div class="term-bar"><i></i><i></i><i></i><span>install</span></div>
+<pre><span class="p">$</span> git clone https://github.com/oti-adjei/chale &amp;&amp; cd chale
+<span class="p">$</span> go build -o chale .
+<span class="p">$</span> cp .env.example .env   <span class="c"># add BOT_TOKEN and GUILD_ID</span>
+<span class="p">$</span> chale call list_channels
+<span class="ok">✓</span> 24 channels across 6 categories
+
+<span class="c"># then point any MCP client at it</span>
+{
+  <span class="ok">"mcpServers"</span>: {
+    <span class="ok">"chale"</span>: {
+      <span class="ok">"command"</span>: <span class="ok">"/path/to/chale"</span>,
+      <span class="ok">"args"</span>: [<span class="ok">"serve"</span>]
+    }
+  }
+}</pre>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="eyebrow">Status</p>
+    <h2>Honest about what's finished.</h2>
+
+    <div class="status">
+      <div class="srow">
+        <span class="pill on">Working</span>
+        <div>
+          <h3>chale serve</h3>
+          <p>MCP over stdio, all 15 tools, dry run, server allowlist. 31 tests passing against the protocol layer and a stubbed HTTP server.</p>
+        </div>
+      </div>
+      <div class="srow">
+        <span class="pill off">Stubbed</span>
+        <div>
+          <h3>chale watch</h3>
+          <p>An always-on bot for reacting to events live — auto-replies, welcome messages, keyword watching. Deliberately unbuilt: a 24/7 process holding moderation powers needs a job worth doing first.</p>
+        </div>
+      </div>
+      <div class="srow">
+        <span class="pill next">Next</span>
+        <div>
+          <h3>Blueprint apply</h3>
+          <p>Declarative server structure in a config file, with a diff you approve before anything changes. Ported from chrysalis-blueprint, which went straight to deleting with no dry run.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <p class="mono">chale v0.1.0 · Go 1.27 · MIT</p>
+    <p class="mono"><a class="repo" href="https://github.com/oti-adjei/chale">github.com/oti-adjei/chale</a></p>
+  </div>
+</footer>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+    var buttons = Array.prototype.slice.call(document.querySelectorAll(".themer button"));
+    var KEY = "chale-theme";
+
+    function apply(mode) {
+      if (mode === "system") {
+        root.removeAttribute("data-theme");
+      } else {
+        root.setAttribute("data-theme", mode);
+      }
+      buttons.forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b.dataset.set === mode));
+      });
+    }
+
+    var saved = "system";
+    try {
+      saved = localStorage.getItem(KEY) || "system";
+    } catch (e) {
+      /* private window, or site data blocked — fall back to following the OS */
+    }
+    apply(saved);
+
+    buttons.forEach(function (b) {
+      b.addEventListener("click", function () {
+        apply(b.dataset.set);
+        try {
+          localStorage.setItem(KEY, b.dataset.set);
+        } catch (e) {
+          /* not persisting is fine; the choice still applies for this visit */
+        }
+      });
+    });
+  })();
+</script>
+</body>
+</html>

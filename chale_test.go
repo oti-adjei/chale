@@ -1,0 +1,388 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// decodeArgs mirrors how mcp.go parses tools/call arguments.
+func decodeArgs(t *testing.T, raw string) map[string]any {
+	t.Helper()
+	var out map[string]any
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return out
+}
+
+// A 64-bit snowflake sent as a JSON *number* must survive byte-for-byte.
+// A float64 round-trip would corrupt anything above 2^53.
+func TestSnowflakePrecision(t *testing.T) {
+	const id = "1234567890123456789" // 19 digits, > 2^53
+
+	t.Run("sent as number", func(t *testing.T) {
+		args := decodeArgs(t, `{"channel_id": `+id+`}`)
+		if got := argStr(args, "channel_id"); got != id {
+			t.Fatalf("snowflake corrupted: got %s, want %s", got, id)
+		}
+	})
+
+	t.Run("sent as string", func(t *testing.T) {
+		args := decodeArgs(t, `{"channel_id": "`+id+`"}`)
+		if got := argStr(args, "channel_id"); got != id {
+			t.Fatalf("got %s, want %s", got, id)
+		}
+	})
+
+	t.Run("float64 path is the lossy one we avoid", func(t *testing.T) {
+		// Proves the bug is real: without UseNumber, this ID does not survive.
+		var lossy map[string]any
+		if err := json.Unmarshal([]byte(`{"channel_id": `+id+`}`), &lossy); err != nil {
+			t.Fatal(err)
+		}
+		if got := argStr(lossy, "channel_id"); got == id {
+			t.Skip("float64 happened to round-trip; precision loss not demonstrable here")
+		} else {
+			t.Logf("confirmed: float64 path yields %s instead of %s", got, id)
+		}
+	})
+}
+
+// Destructive tools must refuse to act unless confirm=true, and must not
+// reach the network when they refuse.
+func TestDestructiveToolsRequireConfirm(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	d := newDiscord("test-token")
+	tools := buildTools(d, testConfig("999"))
+
+	destructive := map[string]map[string]any{
+		"delete_channel":     {"channel_id": "1", "dry_run": false},
+		"delete_message":     {"channel_id": "1", "message_id": "2", "dry_run": false},
+		"kick_member":        {"user_id": "1", "dry_run": false},
+		"ban_member":         {"user_id": "1", "dry_run": false},
+		"remove_member_role": {"user_id": "1", "role_id": "2", "dry_run": false},
+	}
+
+	for _, tool := range tools {
+		args, isDestructive := destructive[tool.Name]
+		if !isDestructive {
+			continue
+		}
+		t.Run(tool.Name, func(t *testing.T) {
+			before := calls
+			_, err := tool.Handler(args)
+			if err == nil {
+				t.Fatal("expected refusal without confirm, got success")
+			}
+			if !strings.Contains(err.Error(), "not confirmed") {
+				t.Fatalf("expected a confirmation refusal, got: %v", err)
+			}
+			if calls != before {
+				t.Fatal("refused call still hit the network")
+			}
+			// confirm must be in the schema's required list.
+			req, _ := tool.InputSchema["required"].([]string)
+			found := false
+			for _, r := range req {
+				if r == "confirm" {
+					found = true
+				}
+			}
+			if !found {
+				t.Error("confirm missing from required schema fields")
+			}
+		})
+	}
+}
+
+// send_message must never be able to trigger @everyone / @here / role pings.
+func TestSendMessageSuppressesMassMentions(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		json.Unmarshal(raw, &body)
+		w.Write([]byte(`{"id":"123"}`))
+	}))
+	defer srv.Close()
+
+	d := newDiscord("t")
+	d.http = srv.Client()
+	// Redirect the client at the test server.
+	transport := srv.Client().Transport
+	d.http.Transport = roundTripTo(srv.URL, transport)
+
+	tools := buildTools(d, testConfig("999"))
+	for _, tool := range tools {
+		if tool.Name != "send_message" {
+			continue
+		}
+		if _, err := tool.Handler(map[string]any{
+			"channel_id": "1", "content": "@everyone hello", "dry_run": false,
+		}); err != nil {
+			t.Fatalf("send failed: %v", err)
+		}
+	}
+
+	am, ok := body["allowed_mentions"].(map[string]any)
+	if !ok {
+		t.Fatal("allowed_mentions not sent — mass pings would be possible")
+	}
+	parse, _ := am["parse"].([]any)
+	for _, p := range parse {
+		if p == "everyone" || p == "roles" {
+			t.Fatalf("allowed_mentions permits %v", p)
+		}
+	}
+}
+
+// roundTripTo rewrites outbound requests to the test server's host.
+type rewriter struct {
+	base string
+	next http.RoundTripper
+}
+
+func roundTripTo(base string, next http.RoundTripper) http.RoundTripper {
+	return &rewriter{base: base, next: next}
+}
+
+func (rw *rewriter) RoundTrip(r *http.Request) (*http.Response, error) {
+	u := *r.URL
+	target := strings.TrimPrefix(rw.base, "http://")
+	u.Scheme, u.Host = "http", target
+	r2 := r.Clone(r.Context())
+	r2.URL = &u
+	r2.Host = target
+	return rw.next.RoundTrip(r2)
+}
+
+// The MCP layer must honour a client's protocol revision rather than forcing
+// one client's version on everybody.
+func TestProtocolNegotiation(t *testing.T) {
+	s := newServer(nil)
+	for _, tc := range []struct{ requested, want string }{
+		{"2024-11-05", "2024-11-05"},
+		{"2025-03-26", "2025-03-26"},
+		{"2025-06-18", "2025-06-18"},
+		{"1999-01-01", preferredProtocol},
+		{"", preferredProtocol},
+	} {
+		req := &rpcRequest{
+			JSONRPC: "2.0",
+			ID:      json.RawMessage("1"),
+			Method:  "initialize",
+			Params:  json.RawMessage(`{"protocolVersion":"` + tc.requested + `"}`),
+		}
+		resp := s.handle(req)
+		got := resp.Result.(map[string]any)["protocolVersion"]
+		if got != tc.want {
+			t.Errorf("requested %q: got %v, want %v", tc.requested, got, tc.want)
+		}
+	}
+}
+
+// Notifications must never produce a response frame.
+func TestNotificationsGetNoResponse(t *testing.T) {
+	s := newServer(nil)
+	var out bytes.Buffer
+	in := strings.NewReader(
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
+			`{"jsonrpc":"2.0","id":7,"method":"ping"}` + "\n")
+	if err := s.serveStdio(in, &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("expected exactly 1 response (ping only), got %d: %q", len(lines), out.String())
+	}
+	var resp rpcResponse
+	if err := json.Unmarshal([]byte(lines[0]), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if string(resp.ID) != "7" {
+		t.Fatalf("responded to the wrong frame: id %s", resp.ID)
+	}
+}
+
+// testConfig builds a Config allowing exactly one server, without touching the
+// environment.
+func testConfig(guildID string) *Config {
+	return &Config{
+		Token:        "test-token",
+		DefaultGuild: guildID,
+		allowed:      map[string]bool{guildID: true},
+	}
+}
+
+// Every mutating tool must preview by default and leave the server untouched.
+// A single-shot write that nobody asked to apply is the failure this prevents.
+func TestMutatingToolsDryRunByDefault(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			calls++ // only mutations count
+		}
+		w.Write([]byte(`{"id":"1","name":"general","type":0}`))
+	}))
+	defer srv.Close()
+
+	d := newDiscord("t")
+	d.http = srv.Client()
+	d.http.Transport = roundTripTo(srv.URL, srv.Client().Transport)
+
+	mutating := map[string]map[string]any{
+		"send_message":       {"channel_id": "1", "content": "hi"},
+		"create_channel":     {"name": "new-channel"},
+		"create_role":        {"name": "VIP"},
+		"add_member_role":    {"user_id": "1", "role_id": "2"},
+		"remove_member_role": {"user_id": "1", "role_id": "2", "confirm": true},
+		"delete_channel":     {"channel_id": "1", "confirm": true},
+		"delete_message":     {"channel_id": "1", "message_id": "2", "confirm": true},
+		"kick_member":        {"user_id": "1", "confirm": true},
+		"ban_member":         {"user_id": "1", "confirm": true},
+	}
+
+	seen := 0
+	for _, tool := range buildTools(d, testConfig("999")) {
+		args, ok := mutating[tool.Name]
+		if !ok {
+			continue
+		}
+		seen++
+		t.Run(tool.Name, func(t *testing.T) {
+			before := calls
+			out, err := tool.Handler(args)
+			if err != nil {
+				t.Fatalf("dry run should succeed, got: %v", err)
+			}
+			if !strings.HasPrefix(out, "DRY RUN") {
+				t.Errorf("expected a dry-run preview, got: %.80s", out)
+			}
+			if !strings.Contains(out, "dry_run=false") {
+				t.Error("preview does not say how to apply the change")
+			}
+			if calls != before {
+				t.Error("dry run performed a mutating request")
+			}
+			// dry_run must be advertised, or a caller cannot opt out.
+			props, _ := tool.InputSchema["properties"].(map[string]any)
+			if _, ok := props["dry_run"]; !ok {
+				t.Error("dry_run missing from schema")
+			}
+		})
+	}
+	if seen != len(mutating) {
+		t.Fatalf("checked %d tools, expected %d", seen, len(mutating))
+	}
+}
+
+// Read-only tools must NOT be gated behind dry_run — previewing a read is
+// pointless and would make the server unusable.
+func TestReadToolsAreNotGated(t *testing.T) {
+	d := newDiscord("t")
+	readOnly := map[string]bool{
+		"get_server": true, "list_channels": true, "read_messages": true,
+		"list_roles": true, "list_members": true, "list_servers": true,
+	}
+	for _, tool := range buildTools(d, testConfig("999")) {
+		if !readOnly[tool.Name] {
+			continue
+		}
+		props, _ := tool.InputSchema["properties"].(map[string]any)
+		if _, gated := props["dry_run"]; gated {
+			t.Errorf("%s is read-only but advertises dry_run", tool.Name)
+		}
+	}
+}
+
+// The allowlist is the "select repositories" fence: a server that was not
+// granted must be refused before any request goes out.
+func TestGuildAllowlist(t *testing.T) {
+	cfg := &Config{
+		DefaultGuild: "100",
+		allowed:      map[string]bool{"100": true, "200": true},
+	}
+
+	t.Run("allowlisted server resolves", func(t *testing.T) {
+		for _, id := range []string{"100", "200"} {
+			if got, err := cfg.Resolve(id); err != nil || got != id {
+				t.Errorf("Resolve(%s) = %q, %v", id, got, err)
+			}
+		}
+	})
+
+	t.Run("unlisted server is refused", func(t *testing.T) {
+		_, err := cfg.Resolve("999")
+		if err == nil {
+			t.Fatal("expected refusal for an unlisted server")
+		}
+		if !strings.Contains(err.Error(), "not allowlisted") {
+			t.Errorf("unhelpful error: %v", err)
+		}
+		if !strings.Contains(err.Error(), "CHALE_GUILDS") {
+			t.Error("error should say how to permit the server")
+		}
+	})
+
+	t.Run("empty falls back to the default server", func(t *testing.T) {
+		if got, _ := cfg.Resolve(""); got != "100" {
+			t.Errorf("got %q, want the default 100", got)
+		}
+	})
+
+	t.Run("allowAll permits anything", func(t *testing.T) {
+		open := &Config{allowAll: true, allowed: map[string]bool{}}
+		if _, err := open.Resolve("424242"); err != nil {
+			t.Errorf("allowAll should permit any server: %v", err)
+		}
+	})
+
+	t.Run("no configuration reaches nothing", func(t *testing.T) {
+		empty := &Config{allowed: map[string]bool{}}
+		if _, err := empty.Resolve(""); err == nil {
+			t.Error("expected an error when nothing is configured")
+		}
+		if _, err := empty.Resolve("123"); err == nil {
+			t.Error("unconfigured chale must refuse every server")
+		}
+	})
+}
+
+// A tool call against an unlisted server must fail at the fence, before the
+// network.
+func TestAllowlistBlocksBeforeNetwork(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	d := newDiscord("t")
+	d.http = srv.Client()
+	d.http.Transport = roundTripTo(srv.URL, srv.Client().Transport)
+
+	for _, tool := range buildTools(d, testConfig("100")) {
+		if tool.Name != "list_channels" {
+			continue
+		}
+		if _, err := tool.Handler(map[string]any{"guild_id": "999"}); err == nil {
+			t.Fatal("expected refusal for an unlisted server")
+		}
+		if calls != 0 {
+			t.Error("refused call still reached the network")
+		}
+	}
+}

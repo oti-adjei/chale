@@ -1,0 +1,716 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// Tool is one callable capability. Handlers return text for the caller, or an
+// error whose message is shown to the model as an in-band tool failure.
+type Tool struct {
+	Name        string
+	Description string
+	InputSchema map[string]any
+	Handler     func(args map[string]any) (string, error)
+}
+
+// --- small schema helpers ---------------------------------------------------
+
+func schema(props map[string]any, required ...string) map[string]any {
+	if required == nil {
+		required = []string{}
+	}
+	return map[string]any{
+		"type":       "object",
+		"properties": props,
+		"required":   required,
+	}
+}
+
+func str(desc string) map[string]any   { return map[string]any{"type": "string", "description": desc} }
+func num(desc string) map[string]any   { return map[string]any{"type": "integer", "description": desc} }
+func boolp(desc string) map[string]any { return map[string]any{"type": "boolean", "description": desc} }
+
+// --- argument access --------------------------------------------------------
+
+// argStr accepts a string, or a number that a client sent where a string was
+// expected. Discord IDs are 64-bit snowflakes, so numbers are read via
+// json.Number (string-backed) to avoid the precision loss a float64 would
+// cause on IDs above 2^53.
+func argStr(args map[string]any, key string) string {
+	switch v := args[key].(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case json.Number:
+		return v.String()
+	case float64:
+		// Last resort: a decoder without UseNumber got here first. Format
+		// without an exponent; precision may already be lost.
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	}
+	return ""
+}
+
+func argInt(args map[string]any, key string, def int) int {
+	switch v := args[key].(type) {
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return int(n)
+		}
+	case float64:
+		return int(v)
+	case string:
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return def
+}
+
+func argBool(args map[string]any, key string) bool {
+	b, _ := args[key].(bool)
+	return b
+}
+
+func required(args map[string]any, key string) (string, error) {
+	v := argStr(args, key)
+	if v == "" {
+		return "", fmt.Errorf("%q is required", key)
+	}
+	return v, nil
+}
+
+// --- guardrails -------------------------------------------------------------
+
+// confirmed gates destructive operations. The caller must pass confirm:true,
+// which means a model cannot fire one off as an incidental side effect of a
+// vague instruction — it has to assert intent explicitly.
+func confirmed(args map[string]any, what string) error {
+	if argBool(args, "confirm") {
+		return nil
+	}
+	return fmt.Errorf("refused: %s is destructive and was not confirmed. "+
+		"Re-issue with confirm=true only if the user has explicitly asked for this exact action.", what)
+}
+
+// --- output shaping ---------------------------------------------------------
+
+// pretty re-indents Discord's JSON for readability.
+func pretty(raw json.RawMessage) string {
+	var buf any
+	if err := json.Unmarshal(raw, &buf); err != nil {
+		return string(raw)
+	}
+	out, err := json.MarshalIndent(buf, "", "  ")
+	if err != nil {
+		return string(raw)
+	}
+	return string(out)
+}
+
+// project keeps only the named fields from each object in a JSON array. Raw
+// Discord objects are large; this keeps responses legible and cheap.
+func project(raw json.RawMessage, fields ...string) string {
+	var items []map[string]any
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return pretty(raw)
+	}
+	trimmed := make([]map[string]any, 0, len(items))
+	for _, it := range items {
+		row := map[string]any{}
+		for _, f := range fields {
+			if v, ok := it[f]; ok {
+				row[f] = v
+			}
+		}
+		trimmed = append(trimmed, row)
+	}
+	out, err := json.MarshalIndent(trimmed, "", "  ")
+	if err != nil {
+		return pretty(raw)
+	}
+	return string(out)
+}
+
+// ---------------------------------------------------------------------------
+// Tool registry
+// ---------------------------------------------------------------------------
+
+// buildTools wires the tool set against a client and a configuration.
+func buildTools(d *Discord, cfg *Config) []Tool {
+	// guild resolves the target server and enforces the allowlist.
+	guild := func(args map[string]any) (string, error) {
+		return cfg.Resolve(argStr(args, "guild_id"))
+	}
+	name := namer{d: d}
+
+	guildArg := str("Server (guild) ID. Optional when a default server is configured. " +
+		"Must be allowlisted.")
+
+	return []Tool{
+		{
+			Name: "list_servers",
+			Description: "List every server the bot has been invited to, and show which ones chale " +
+				"is permitted to act on. Use this to discover server IDs.",
+			InputSchema: schema(map[string]any{}),
+			Handler: func(args map[string]any) (string, error) {
+				raw, err := d.get("/users/@me/guilds", nil)
+				if err != nil {
+					return "", err
+				}
+				var guilds []struct {
+					ID    string `json:"id"`
+					Name  string `json:"name"`
+					Owner bool   `json:"owner"`
+				}
+				if err := json.Unmarshal(raw, &guilds); err != nil {
+					return pretty(raw), nil
+				}
+				if len(guilds) == 0 {
+					return "The bot has not been invited to any server yet. Invite it from the " +
+						"Developer Portal (OAuth2 -> URL Generator, scope `bot`).", nil
+				}
+				var b strings.Builder
+				fmt.Fprintf(&b, "Bot is in %d server(s):\n\n", len(guilds))
+				for _, g := range guilds {
+					status := "NOT allowlisted — chale will refuse to act here"
+					if cfg.Allowed(g.ID) {
+						status = "allowlisted"
+					}
+					fmt.Fprintf(&b, "  %-24s %s\n      id: %s   [%s]\n", g.Name, "", g.ID, status)
+				}
+				fmt.Fprintf(&b, "\nReachable: %s\n", describeAllowed(cfg))
+				return b.String(), nil
+			},
+		},
+		// ---------------- read ----------------
+		{
+			Name:        "get_server",
+			Description: "Fetch a Discord server's metadata: name, owner, member count, features.",
+			InputSchema: schema(map[string]any{"guild_id": guildArg}),
+			Handler: func(args map[string]any) (string, error) {
+				g, err := guild(args)
+				if err != nil {
+					return "", err
+				}
+				raw, err := d.get("/guilds/"+url.PathEscape(g), url.Values{"with_counts": {"true"}})
+				if err != nil {
+					return "", err
+				}
+				return pretty(raw), nil
+			},
+		},
+		{
+			Name: "list_channels",
+			Description: "List every channel and category in a server. Returns id, name, type and parent_id. " +
+				"Channel types: 0=text, 2=voice, 4=category, 5=announcement, 13=stage, 15=forum.",
+			InputSchema: schema(map[string]any{"guild_id": guildArg}),
+			Handler: func(args map[string]any) (string, error) {
+				g, err := guild(args)
+				if err != nil {
+					return "", err
+				}
+				raw, err := d.get("/guilds/"+url.PathEscape(g)+"/channels", nil)
+				if err != nil {
+					return "", err
+				}
+				return project(raw, "id", "name", "type", "parent_id", "position", "topic", "nsfw"), nil
+			},
+		},
+		{
+			Name:        "read_messages",
+			Description: "Read recent messages from a channel, newest first. Returns author, timestamp and content.",
+			InputSchema: schema(map[string]any{
+				"channel_id": str("Channel ID to read from."),
+				"limit":      num("How many messages, 1-100. Default 50."),
+				"before":     str("Only messages before this message ID (for paging back through history)."),
+				"after":      str("Only messages after this message ID."),
+			}, "channel_id"),
+			Handler: func(args map[string]any) (string, error) {
+				ch, err := required(args, "channel_id")
+				if err != nil {
+					return "", err
+				}
+				limit := argInt(args, "limit", 50)
+				if limit < 1 {
+					limit = 1
+				}
+				if limit > 100 {
+					limit = 100 // Discord's hard ceiling
+				}
+				params := url.Values{"limit": {strconv.Itoa(limit)}}
+				if b := argStr(args, "before"); b != "" {
+					params.Set("before", b)
+				}
+				if a := argStr(args, "after"); a != "" {
+					params.Set("after", a)
+				}
+
+				raw, err := d.get("/channels/"+url.PathEscape(ch)+"/messages", params)
+				if err != nil {
+					return "", err
+				}
+
+				// Flatten to the fields that actually matter; raw message
+				// objects carry a lot of noise.
+				var msgs []struct {
+					ID     string `json:"id"`
+					Conten string `json:"content"`
+					Time   string `json:"timestamp"`
+					Author struct {
+						Username string `json:"username"`
+						ID       string `json:"id"`
+						Bot      bool   `json:"bot"`
+					} `json:"author"`
+					Attachments []struct {
+						Filename string `json:"filename"`
+						URL      string `json:"url"`
+					} `json:"attachments"`
+				}
+				if err := json.Unmarshal(raw, &msgs); err != nil {
+					return pretty(raw), nil
+				}
+				if len(msgs) == 0 {
+					return "No messages in that channel (or none match the filter).", nil
+				}
+
+				var b strings.Builder
+				fmt.Fprintf(&b, "%d message(s), newest first:\n\n", len(msgs))
+				for _, m := range msgs {
+					tag := ""
+					if m.Author.Bot {
+						tag = " [bot]"
+					}
+					fmt.Fprintf(&b, "[%s] %s%s (msg %s)\n", m.Time, m.Author.Username, tag, m.ID)
+					if m.Conten != "" {
+						fmt.Fprintf(&b, "  %s\n", strings.ReplaceAll(m.Conten, "\n", "\n  "))
+					}
+					for _, a := range m.Attachments {
+						fmt.Fprintf(&b, "  [attachment] %s — %s\n", a.Filename, a.URL)
+					}
+					b.WriteString("\n")
+				}
+				return b.String(), nil
+			},
+		},
+		{
+			Name: "list_roles",
+			Description: "List a server's roles with id, name, colour, position and permission bits. " +
+				"Position matters: the bot can only modify roles ranked below its own.",
+			InputSchema: schema(map[string]any{"guild_id": guildArg}),
+			Handler: func(args map[string]any) (string, error) {
+				g, err := guild(args)
+				if err != nil {
+					return "", err
+				}
+				raw, err := d.get("/guilds/"+url.PathEscape(g)+"/roles", nil)
+				if err != nil {
+					return "", err
+				}
+				return project(raw, "id", "name", "color", "position", "permissions", "managed", "hoist"), nil
+			},
+		},
+		{
+			Name:        "list_members",
+			Description: "List server members with their nicknames and role IDs. Requires the Server Members privileged intent to be enabled for the bot.",
+			InputSchema: schema(map[string]any{
+				"guild_id": guildArg,
+				"limit":    num("How many members, 1-1000. Default 100."),
+				"after":    str("Paginate: return members with IDs greater than this."),
+			}),
+			Handler: func(args map[string]any) (string, error) {
+				g, err := guild(args)
+				if err != nil {
+					return "", err
+				}
+				limit := argInt(args, "limit", 100)
+				if limit < 1 {
+					limit = 1
+				}
+				if limit > 1000 {
+					limit = 1000
+				}
+				params := url.Values{"limit": {strconv.Itoa(limit)}}
+				if a := argStr(args, "after"); a != "" {
+					params.Set("after", a)
+				}
+				raw, err := d.get("/guilds/"+url.PathEscape(g)+"/members", params)
+				if err != nil {
+					return "", err
+				}
+				return pretty(raw), nil
+			},
+		},
+
+		// ---------------- write (non-destructive) ----------------
+		{
+			Name:        "send_message",
+			Description: "Post a message to a channel. This is visible to every member who can see the channel.",
+			InputSchema: schema(map[string]any{
+				"channel_id": str("Channel ID to post in."),
+				"content":    str("Message text. Supports Discord markdown. Max 2000 characters."),
+				"reply_to":   str("Optional message ID to reply to."),
+				"dry_run":    dryRunField(),
+			}, "channel_id", "content"),
+			Handler: func(args map[string]any) (string, error) {
+				ch, err := required(args, "channel_id")
+				if err != nil {
+					return "", err
+				}
+				content, err := required(args, "content")
+				if err != nil {
+					return "", err
+				}
+				if len(content) > 2000 {
+					return "", fmt.Errorf("message is %d characters; Discord's limit is 2000", len(content))
+				}
+
+				if isDryRun(args) {
+					return preview(fmt.Sprintf("Would post to %s:\n\n  %s",
+						name.channel(ch), truncate(content, 500))), nil
+				}
+
+				body := map[string]any{
+					"content": content,
+					// Never let message text trigger @everyone/@here or mass
+					// role pings — the model does not get to decide that.
+					"allowed_mentions": map[string]any{"parse": []string{"users"}},
+				}
+				if r := argStr(args, "reply_to"); r != "" {
+					body["message_reference"] = map[string]any{"message_id": r}
+				}
+
+				raw, err := d.do(http.MethodPost, "/channels/"+url.PathEscape(ch)+"/messages", body)
+				if err != nil {
+					return "", err
+				}
+				var sent struct {
+					ID string `json:"id"`
+				}
+				_ = json.Unmarshal(raw, &sent)
+				return fmt.Sprintf("Sent to channel %s (message ID %s).", ch, sent.ID), nil
+			},
+		},
+		{
+			Name:        "create_channel",
+			Description: "Create a channel or category in a server.",
+			InputSchema: schema(map[string]any{
+				"guild_id":  guildArg,
+				"name":      str("Channel name."),
+				"type":      num("0=text (default), 2=voice, 4=category, 5=announcement, 15=forum."),
+				"parent_id": str("Category ID to nest this channel under."),
+				"topic":     str("Channel topic/description."),
+				"dry_run":   dryRunField(),
+			}, "name"),
+			Handler: func(args map[string]any) (string, error) {
+				g, err := guild(args)
+				if err != nil {
+					return "", err
+				}
+				chName, err := required(args, "name")
+				if err != nil {
+					return "", err
+				}
+				kind := map[int]string{0: "text", 2: "voice", 4: "category", 5: "announcement", 15: "forum"}
+				chType := argInt(args, "type", 0)
+				label := kind[chType]
+				if label == "" {
+					label = fmt.Sprintf("type %d", chType)
+				}
+				if isDryRun(args) {
+					where := "at the top level"
+					if p := argStr(args, "parent_id"); p != "" {
+						where = "under " + name.channel(p)
+					}
+					return preview(fmt.Sprintf("Would create a %s channel %q %s in %s.",
+						label, chName, where, name.guild(g))), nil
+				}
+
+				body := map[string]any{"name": chName, "type": chType}
+				if p := argStr(args, "parent_id"); p != "" {
+					body["parent_id"] = p
+				}
+				if t := argStr(args, "topic"); t != "" {
+					body["topic"] = t
+				}
+				raw, err := d.do(http.MethodPost, "/guilds/"+url.PathEscape(g)+"/channels", body)
+				if err != nil {
+					return "", err
+				}
+				var made struct {
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				}
+				_ = json.Unmarshal(raw, &made)
+				return fmt.Sprintf("Created channel %q (ID %s).", made.Name, made.ID), nil
+			},
+		},
+		{
+			Name:        "create_role",
+			Description: "Create a role. The new role is placed at the bottom of the hierarchy.",
+			InputSchema: schema(map[string]any{
+				"guild_id": guildArg,
+				"name":     str("Role name."),
+				"color":    str("Hex colour such as #ff0000. Optional."),
+				"hoist":    boolp("Show members with this role in a separate sidebar group."),
+				"dry_run":  dryRunField(),
+			}, "name"),
+			Handler: func(args map[string]any) (string, error) {
+				g, err := guild(args)
+				if err != nil {
+					return "", err
+				}
+				roleName, err := required(args, "name")
+				if err != nil {
+					return "", err
+				}
+				if isDryRun(args) {
+					colour := argStr(args, "color")
+					if colour == "" {
+						colour = "default"
+					}
+					return preview(fmt.Sprintf("Would create role %q (colour %s) in %s, at the bottom of the hierarchy.",
+						roleName, colour, name.guild(g))), nil
+				}
+
+				body := map[string]any{"name": roleName, "hoist": argBool(args, "hoist")}
+				if c := argStr(args, "color"); c != "" {
+					n, err := strconv.ParseInt(strings.TrimPrefix(c, "#"), 16, 32)
+					if err != nil {
+						return "", fmt.Errorf("colour %q is not a hex value like #ff0000", c)
+					}
+					body["color"] = n
+				}
+				raw, err := d.do(http.MethodPost, "/guilds/"+url.PathEscape(g)+"/roles", body)
+				if err != nil {
+					return "", err
+				}
+				var made struct {
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				}
+				_ = json.Unmarshal(raw, &made)
+				return fmt.Sprintf("Created role %q (ID %s). It sits at the bottom of the hierarchy; move it in Discord if it needs to rank higher.", made.Name, made.ID), nil
+			},
+		},
+		{
+			Name:        "add_member_role",
+			Description: "Give a role to a member.",
+			InputSchema: schema(map[string]any{
+				"guild_id": guildArg,
+				"user_id":  str("Member's user ID."),
+				"role_id":  str("Role ID to add."),
+				"dry_run":  dryRunField(),
+			}, "user_id", "role_id"),
+			Handler: func(args map[string]any) (string, error) {
+				g, err := guild(args)
+				if err != nil {
+					return "", err
+				}
+				user, err := required(args, "user_id")
+				if err != nil {
+					return "", err
+				}
+				role, err := required(args, "role_id")
+				if err != nil {
+					return "", err
+				}
+				if isDryRun(args) {
+					return preview(fmt.Sprintf("Would give %s to %s in %s.",
+						name.role(g, role), name.member(g, user), name.guild(g))), nil
+				}
+				_, err = d.do(http.MethodPut, fmt.Sprintf("/guilds/%s/members/%s/roles/%s",
+					url.PathEscape(g), url.PathEscape(user), url.PathEscape(role)), nil)
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("Added role %s to member %s.", role, user), nil
+			},
+		},
+
+		// ---------------- destructive (confirm required) ----------------
+		{
+			Name:        "remove_member_role",
+			Description: "Take a role away from a member. Destructive: requires confirm=true.",
+			InputSchema: schema(map[string]any{
+				"guild_id": guildArg,
+				"user_id":  str("Member's user ID."),
+				"role_id":  str("Role ID to remove."),
+				"confirm":  boolp("Must be true. Set it only when the user explicitly asked for this removal."),
+				"dry_run":  dryRunField(),
+			}, "user_id", "role_id", "confirm"),
+			Handler: func(args map[string]any) (string, error) {
+				g, err := guild(args)
+				if err != nil {
+					return "", err
+				}
+				user, err := required(args, "user_id")
+				if err != nil {
+					return "", err
+				}
+				role, err := required(args, "role_id")
+				if err != nil {
+					return "", err
+				}
+				if isDryRun(args) {
+					return preview(fmt.Sprintf("Would take %s away from %s in %s.",
+						name.role(g, role), name.member(g, user), name.guild(g)),
+						"and confirm=true"), nil
+				}
+				if err := confirmed(args, "removing a role from a member"); err != nil {
+					return "", err
+				}
+				_, err = d.do(http.MethodDelete, fmt.Sprintf("/guilds/%s/members/%s/roles/%s",
+					url.PathEscape(g), url.PathEscape(user), url.PathEscape(role)), nil)
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("Removed role %s from member %s.", role, user), nil
+			},
+		},
+		{
+			Name:        "delete_channel",
+			Description: "Permanently delete a channel and all its messages. Destructive and irreversible: requires confirm=true.",
+			InputSchema: schema(map[string]any{
+				"channel_id": str("Channel ID to delete."),
+				"reason":     str("Reason, recorded in the server audit log."),
+				"confirm":    boolp("Must be true. Set it only when the user explicitly asked to delete this channel."),
+				"dry_run":    dryRunField(),
+			}, "channel_id", "confirm"),
+			Handler: func(args map[string]any) (string, error) {
+				ch, err := required(args, "channel_id")
+				if err != nil {
+					return "", err
+				}
+				target := name.channel(ch)
+				if isDryRun(args) {
+					return preview(fmt.Sprintf("Would permanently delete %s, along with every message in it.\nThis cannot be undone.", target),
+						"and confirm=true"), nil
+				}
+				if err := confirmed(args, "deleting a channel"); err != nil {
+					return "", err
+				}
+				if _, err := d.do(http.MethodDelete, "/channels/"+url.PathEscape(ch), nil); err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("Deleted %s. This cannot be undone.", target), nil
+			},
+		},
+		{
+			Name:        "delete_message",
+			Description: "Delete a single message. Destructive: requires confirm=true.",
+			InputSchema: schema(map[string]any{
+				"channel_id": str("Channel the message is in."),
+				"message_id": str("Message ID to delete."),
+				"confirm":    boolp("Must be true."),
+				"dry_run":    dryRunField(),
+			}, "channel_id", "message_id", "confirm"),
+			Handler: func(args map[string]any) (string, error) {
+				ch, err := required(args, "channel_id")
+				if err != nil {
+					return "", err
+				}
+				msg, err := required(args, "message_id")
+				if err != nil {
+					return "", err
+				}
+				if isDryRun(args) {
+					return preview(fmt.Sprintf("Would delete message %s from %s.", msg, name.channel(ch)),
+						"and confirm=true"), nil
+				}
+				if err := confirmed(args, "deleting a message"); err != nil {
+					return "", err
+				}
+				_, err = d.do(http.MethodDelete, fmt.Sprintf("/channels/%s/messages/%s",
+					url.PathEscape(ch), url.PathEscape(msg)), nil)
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("Deleted message %s.", msg), nil
+			},
+		},
+		{
+			Name:        "kick_member",
+			Description: "Remove a member from the server. They can rejoin with a new invite. Destructive: requires confirm=true.",
+			InputSchema: schema(map[string]any{
+				"guild_id": guildArg,
+				"user_id":  str("Member's user ID."),
+				"confirm":  boolp("Must be true. Set it only when the user explicitly asked to kick this member."),
+				"dry_run":  dryRunField(),
+			}, "user_id", "confirm"),
+			Handler: func(args map[string]any) (string, error) {
+				g, err := guild(args)
+				if err != nil {
+					return "", err
+				}
+				user, err := required(args, "user_id")
+				if err != nil {
+					return "", err
+				}
+				if isDryRun(args) {
+					return preview(fmt.Sprintf("Would remove %s from %s. They could rejoin with a new invite.",
+						name.member(g, user), name.guild(g)), "and confirm=true"), nil
+				}
+				if err := confirmed(args, "kicking a member"); err != nil {
+					return "", err
+				}
+				_, err = d.do(http.MethodDelete, fmt.Sprintf("/guilds/%s/members/%s",
+					url.PathEscape(g), url.PathEscape(user)), nil)
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("Kicked member %s. They can rejoin with a new invite.", user), nil
+			},
+		},
+		{
+			Name:        "ban_member",
+			Description: "Ban a member, blocking them from rejoining. Destructive and hard to reverse: requires confirm=true.",
+			InputSchema: schema(map[string]any{
+				"guild_id":               guildArg,
+				"user_id":                str("Member's user ID."),
+				"delete_message_seconds": num("Also delete their messages from the last N seconds, 0-604800. Default 0."),
+				"confirm":                boolp("Must be true. Set it only when the user explicitly asked to ban this member."),
+				"dry_run":                dryRunField(),
+			}, "user_id", "confirm"),
+			Handler: func(args map[string]any) (string, error) {
+				g, err := guild(args)
+				if err != nil {
+					return "", err
+				}
+				user, err := required(args, "user_id")
+				if err != nil {
+					return "", err
+				}
+				secs := argInt(args, "delete_message_seconds", 0)
+				if secs < 0 {
+					secs = 0
+				}
+				if secs > 604800 {
+					secs = 604800
+				}
+				if isDryRun(args) {
+					extra := ""
+					if secs > 0 {
+						extra = fmt.Sprintf("\nIt would also delete their messages from the last %d seconds.", secs)
+					}
+					return preview(fmt.Sprintf("Would ban %s from %s, blocking them from rejoining.%s",
+						name.member(g, user), name.guild(g), extra), "and confirm=true"), nil
+				}
+				if err := confirmed(args, "banning a member"); err != nil {
+					return "", err
+				}
+				_, err = d.do(http.MethodPut, fmt.Sprintf("/guilds/%s/bans/%s",
+					url.PathEscape(g), url.PathEscape(user)),
+					map[string]any{"delete_message_seconds": secs})
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("Banned member %s.", user), nil
+			},
+		},
+	}
+}
