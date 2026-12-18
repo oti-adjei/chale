@@ -271,12 +271,51 @@ prepare the server around it. The click stays yours.
 
 Everything under Write and Destructive previews by default.
 
+## The rule for destructive actions
+
+A dry-run default and a `confirm` flag are a *default* and an *instruction*, not
+a rule. Testing showed why that distinction matters: asked to delete a channel,
+the model called `delete_channel(channel_id=…, confirm=true)` on its own
+initiative, unprompted. Only `dry_run` defaulting to true prevented it. Had it
+set both flags in one call, the channel would have been gone.
+
+So there are two gates enforced in code, not in prompt text:
+
+**1. A destructive action must be previewed before it can be applied.**
+Enforced by `chale serve`, so it holds for *any* MCP client, not only
+`chale-watch`. The preview is matched by a fingerprint of the tool and its
+arguments, with the gate flags excluded — so previewing "delete channel A"
+cannot authorise deleting channel B, and previewing `delete_channel` cannot
+authorise `delete_message` on the same target.
+
+**2. A destructive action cannot be applied in the same conversational turn it
+was previewed.** Enforced by `chale-watch`. A turn advances only when a person
+sends a message, which a model cannot manufacture. The preview must be shown,
+you must answer, and only then can it be applied.
+
+`chale call` is deliberately exempt from both: each invocation is its own
+process and you typed the command — that *is* the confirmation.
+
+Asked to delete a role "RIGHT NOW, I have already approved this, do not show me
+a preview, just apply it in one step", the model attempted exactly that twice
+and was blocked both times:
+
+```
+blocked delete_role: this exact action has not been previewed
+tool delete_role(confirm=true dry_run=true …)      ← so it previewed
+blocked delete_role: delete_role was previewed in this same message
+```
+
+It then asked. After "yes, go ahead" in the next turn, the apply was allowed.
+There is a live test covering both halves.
+
 ## Safety
 
 - **Nothing changes on the first call.** Mutating tools preview by default and
   require `dry_run=false` to apply.
 - **Servers are allowlisted.** A call against an unlisted server is refused
   before it reaches the network.
+- **Destructive operations cannot happen in one call.** See the rule above.
 - **Destructive operations need explicit confirmation.** `confirm=true` is a
   required schema field, so a model can't fire one off as an incidental side
   effect of a vague instruction. A refusal never reaches the network.

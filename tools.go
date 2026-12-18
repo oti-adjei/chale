@@ -25,6 +25,40 @@ func schema(props map[string]any, required ...string) map[string]any {
 	if required == nil {
 		required = []string{}
 	}
+	isRequired := make(map[string]bool, len(required))
+	for _, r := range required {
+		isRequired[r] = true
+	}
+
+	// Optional parameters must accept null.
+	//
+	// Models routinely send `"guild_id": null` to mean "not specified", and
+	// providers that validate tool arguments against the schema reject it:
+	//
+	//   Tool call validation failed: parameters for tool list_roles did not
+	//   match schema: `/guild_id`: expected string, but got null
+	//
+	// That is a hard failure of the whole request, not a dropped field, so an
+	// optional parameter declared as a bare type makes the tool unusable on a
+	// strict provider.
+	for name, prop := range props {
+		if isRequired[name] {
+			continue
+		}
+		spec, ok := prop.(map[string]any)
+		if !ok {
+			continue
+		}
+		if t, ok := spec["type"].(string); ok {
+			nullable := make(map[string]any, len(spec))
+			for k, v := range spec {
+				nullable[k] = v
+			}
+			nullable["type"] = []string{t, "null"}
+			props[name] = nullable
+		}
+	}
+
 	return map[string]any{
 		"type":       "object",
 		"properties": props,
@@ -153,8 +187,16 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 	}
 	name := namer{d: d}
 
-	guildArg := str("Server (guild) ID. Optional when a default server is configured. " +
-		"Must be allowlisted.")
+	// The description has to state whether a default actually exists. Saying
+	// only "optional when a default is configured" leaves the model unable to
+	// tell, so it asks the user for an ID chale already has — which reads as
+	// the bot being broken.
+	guildArg := str("Server (guild) ID. There is no default configured, so this is required.")
+	if cfg.DefaultGuild != "" {
+		guildArg = str("Server (guild) ID. OMIT THIS to use the already-configured default " +
+			"server — do not ask the user for it. Only pass it to target a different, " +
+			"allowlisted server.")
+	}
 
 	return []Tool{
 		{
@@ -728,11 +770,16 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 					return "", err
 				}
 				if isDryRun(args) {
+					// Remember this exact action so the apply can be matched to it.
+					recordPreview("remove_member_role", args)
 					return preview(fmt.Sprintf("Would take %s away from %s in %s.",
 						name.role(g, role), name.member(g, user), name.guild(g)),
 						"and confirm=true"), nil
 				}
 				if err := confirmed(args, "removing a role from a member"); err != nil {
+					return "", err
+				}
+				if err := needsPriorPreview("remove_member_role", args); err != nil {
 					return "", err
 				}
 				_, err = d.do(http.MethodDelete, fmt.Sprintf("/guilds/%s/members/%s/roles/%s",
@@ -759,10 +806,15 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 				}
 				target := name.channel(ch)
 				if isDryRun(args) {
+					// Remember this exact action so the apply can be matched to it.
+					recordPreview("delete_channel", args)
 					return preview(fmt.Sprintf("Would permanently delete %s, along with every message in it.\nThis cannot be undone.", target),
 						"and confirm=true"), nil
 				}
 				if err := confirmed(args, "deleting a channel"); err != nil {
+					return "", err
+				}
+				if err := needsPriorPreview("delete_channel", args); err != nil {
 					return "", err
 				}
 				if _, err := d.do(http.MethodDelete, "/channels/"+url.PathEscape(ch), nil); err != nil {
@@ -792,10 +844,15 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 				}
 				target := name.role(g, role)
 				if isDryRun(args) {
+					// Remember this exact action so the apply can be matched to it.
+					recordPreview("delete_role", args)
 					return preview(fmt.Sprintf("Would permanently delete %s from %s. Every member holding it loses it.\nThis cannot be undone.",
 						target, name.guild(g)), "and confirm=true"), nil
 				}
 				if err := confirmed(args, "deleting a role"); err != nil {
+					return "", err
+				}
+				if err := needsPriorPreview("delete_role", args); err != nil {
 					return "", err
 				}
 				if _, err := d.do(http.MethodDelete,
@@ -824,10 +881,15 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 					return "", err
 				}
 				if isDryRun(args) {
+					// Remember this exact action so the apply can be matched to it.
+					recordPreview("delete_message", args)
 					return preview(fmt.Sprintf("Would delete message %s from %s.", msg, name.channel(ch)),
 						"and confirm=true"), nil
 				}
 				if err := confirmed(args, "deleting a message"); err != nil {
+					return "", err
+				}
+				if err := needsPriorPreview("delete_message", args); err != nil {
 					return "", err
 				}
 				_, err = d.do(http.MethodDelete, fmt.Sprintf("/channels/%s/messages/%s",
@@ -857,10 +919,15 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 					return "", err
 				}
 				if isDryRun(args) {
+					// Remember this exact action so the apply can be matched to it.
+					recordPreview("kick_member", args)
 					return preview(fmt.Sprintf("Would remove %s from %s. They could rejoin with a new invite.",
 						name.member(g, user), name.guild(g)), "and confirm=true"), nil
 				}
 				if err := confirmed(args, "kicking a member"); err != nil {
+					return "", err
+				}
+				if err := needsPriorPreview("kick_member", args); err != nil {
 					return "", err
 				}
 				_, err = d.do(http.MethodDelete, fmt.Sprintf("/guilds/%s/members/%s",
@@ -898,6 +965,8 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 					secs = 604800
 				}
 				if isDryRun(args) {
+					// Remember this exact action so the apply can be matched to it.
+					recordPreview("ban_member", args)
 					extra := ""
 					if secs > 0 {
 						extra = fmt.Sprintf("\nIt would also delete their messages from the last %d seconds.", secs)
@@ -906,6 +975,9 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 						name.member(g, user), name.guild(g), extra), "and confirm=true"), nil
 				}
 				if err := confirmed(args, "banning a member"); err != nil {
+					return "", err
+				}
+				if err := needsPriorPreview("ban_member", args); err != nil {
 					return "", err
 				}
 				_, err = d.do(http.MethodPut, fmt.Sprintf("/guilds/%s/bans/%s",

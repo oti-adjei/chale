@@ -661,3 +661,166 @@ func TestRemoveFlatProfile(t *testing.T) {
 		t.Errorf("flat provider keys should be gone:\n%s", s)
 	}
 }
+
+// The server-side half of the same rule: a destructive action must have been
+// previewed earlier in this session. This holds for ANY MCP client, not just
+// chale-watch, so a different agent harness gets the protection too.
+func TestServerRequiresPriorPreview(t *testing.T) {
+	previewMu.Lock()
+	previewed = map[string]bool{}
+	previewMu.Unlock()
+
+	orig := requirePreview
+	requirePreview = true
+	t.Cleanup(func() { requirePreview = orig })
+
+	args := map[string]any{"channel_id": "123", "confirm": true}
+
+	t.Run("applying before previewing is refused", func(t *testing.T) {
+		if err := needsPriorPreview("delete_channel", args); err == nil {
+			t.Fatal("expected refusal")
+		}
+	})
+
+	t.Run("after previewing the same action it is allowed", func(t *testing.T) {
+		recordPreview("delete_channel", args)
+		if err := needsPriorPreview("delete_channel", args); err != nil {
+			t.Fatalf("should be allowed: %v", err)
+		}
+	})
+
+	t.Run("the gate flags are not part of the identity", func(t *testing.T) {
+		// Previewing with confirm absent must still authorise an apply that
+		// sets confirm and dry_run, since the target is the same.
+		recordPreview("delete_role", map[string]any{"role_id": "9"})
+		err := needsPriorPreview("delete_role",
+			map[string]any{"role_id": "9", "confirm": true, "dry_run": false})
+		if err != nil {
+			t.Errorf("same target should match regardless of gate flags: %v", err)
+		}
+	})
+
+	t.Run("a different target is not authorised", func(t *testing.T) {
+		recordPreview("delete_channel", map[string]any{"channel_id": "AAA"})
+		if err := needsPriorPreview("delete_channel", map[string]any{"channel_id": "BBB"}); err == nil {
+			t.Fatal("previewing AAA must not authorise BBB")
+		}
+	})
+
+	t.Run("a different tool on the same target is not authorised", func(t *testing.T) {
+		recordPreview("delete_channel", map[string]any{"channel_id": "777"})
+		if err := needsPriorPreview("delete_message", map[string]any{"channel_id": "777"}); err == nil {
+			t.Fatal("previewing delete_channel must not authorise delete_message")
+		}
+	})
+
+	t.Run("the CLI is not gated", func(t *testing.T) {
+		// `chale call` is a human typing a command; each invocation is its own
+		// process, so a session requirement would simply break it.
+		requirePreview = false
+		if err := needsPriorPreview("ban_member", map[string]any{"user_id": "1"}); err != nil {
+			t.Errorf("CLI mode must not be gated: %v", err)
+		}
+	})
+}
+
+// Models send null for optional parameters they are not using, and providers
+// that validate tool arguments reject it as a schema violation — failing the
+// entire request, not just dropping the field. Optional parameters must
+// therefore accept null; required ones must not.
+func TestOptionalParamsAcceptNull(t *testing.T) {
+	d := newDiscord("t")
+	tools := buildTools(d, testConfig("100"))
+
+	checked := 0
+	for _, tool := range tools {
+		props, _ := tool.InputSchema["properties"].(map[string]any)
+		required, _ := tool.InputSchema["required"].([]string)
+		isRequired := map[string]bool{}
+		for _, r := range required {
+			isRequired[r] = true
+		}
+
+		for name, raw := range props {
+			spec, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			checked++
+			switch typ := spec["type"].(type) {
+			case string:
+				if !isRequired[name] {
+					t.Errorf("%s.%s is optional but declares a bare %q type — a model sending null breaks the whole call",
+						tool.Name, name, typ)
+				}
+			case []string:
+				hasNull := false
+				for _, v := range typ {
+					if v == "null" {
+						hasNull = true
+					}
+				}
+				if isRequired[name] && hasNull {
+					t.Errorf("%s.%s is required but accepts null", tool.Name, name)
+				}
+				if !isRequired[name] && !hasNull {
+					t.Errorf("%s.%s is optional but does not accept null", tool.Name, name)
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no properties inspected — the test is not testing anything")
+	}
+	t.Logf("checked %d parameters across %d tools", checked, len(tools))
+}
+
+// A null argument must read as absent, not as a literal.
+func TestNullArgumentsReadAsAbsent(t *testing.T) {
+	args := map[string]any{"guild_id": nil, "limit": nil, "confirm": nil}
+	if got := argStr(args, "guild_id"); got != "" {
+		t.Errorf("argStr on null = %q, want empty", got)
+	}
+	if got := argInt(args, "limit", 42); got != 42 {
+		t.Errorf("argInt on null = %d, want the default", got)
+	}
+	if argBool(args, "confirm") {
+		t.Error("argBool on null must be false")
+	}
+}
+
+// A model cannot tell from "optional when a default is configured" whether one
+// actually is, so it asks the user for an ID chale already holds — which reads
+// as the bot being broken. The description must state the real situation.
+func TestGuildArgDescriptionReflectsConfiguration(t *testing.T) {
+	d := newDiscord("t")
+
+	withDefault := buildTools(d, &Config{DefaultGuild: "100", allowed: map[string]bool{"100": true}})
+	noDefault := buildTools(d, &Config{allowed: map[string]bool{}})
+
+	describe := func(tools []Tool, tool string) string {
+		for _, tl := range tools {
+			if tl.Name != tool {
+				continue
+			}
+			props, _ := tl.InputSchema["properties"].(map[string]any)
+			spec, _ := props["guild_id"].(map[string]any)
+			s, _ := spec["description"].(string)
+			return s
+		}
+		return ""
+	}
+
+	got := describe(withDefault, "list_channels")
+	if !strings.Contains(got, "OMIT THIS") {
+		t.Errorf("with a default configured, the description should tell the model to omit it; got: %s", got)
+	}
+	if !strings.Contains(got, "do not ask the user") {
+		t.Errorf("the description should stop the model asking for an ID chale has; got: %s", got)
+	}
+
+	got = describe(noDefault, "list_channels")
+	if !strings.Contains(got, "required") {
+		t.Errorf("with no default, the description should say it is required; got: %s", got)
+	}
+}

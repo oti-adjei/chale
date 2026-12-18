@@ -9,13 +9,14 @@ import (
 // Agent turns a Discord message into a reply, calling chale's MCP tools as
 // needed.
 type Agent struct {
-	cfg *Config
-	mcp *MCPClient
-	mem *Memory
+	cfg  *Config
+	mcp  *MCPClient
+	mem  *Memory
+	gate *turnGate
 }
 
 func NewAgent(cfg *Config, mcp *MCPClient, mem *Memory) *Agent {
-	return &Agent{cfg: cfg, mcp: mcp, mem: mem}
+	return &Agent{cfg: cfg, mcp: mcp, mem: mem, gate: newTurnGate()}
 }
 
 // tools exposes chale's MCP tools to the model. Only owners get them; for
@@ -34,6 +35,10 @@ func (a *Agent) tools(isOwner bool) []LLMTool {
 
 // Respond handles one incoming message and returns what chale should say.
 func (a *Agent) Respond(ctx context.Context, in Incoming) (string, error) {
+	// One turn per human message. A destructive action previewed in this turn
+	// cannot be applied until the next one, so a person must speak in between.
+	a.gate.BeginTurn(in.ChannelID)
+
 	history := append(a.mem.History(in.ChannelID), UserMsg(in.Content))
 
 	system := a.systemPrompt(in)
@@ -67,8 +72,20 @@ func (a *Agent) Respond(ctx context.Context, in Incoming) (string, error) {
 				results[call.ID] = "refused: you are not permitted to use tools."
 				continue
 			}
-			logf("tool %s(%s) for %s", call.Name, summarizeArgs(call.Args), in.AuthorName)
+			// A destructive apply needs a preview from an EARLIER turn.
+			if err := a.gate.Allow(in.ChannelID, call.Name, call.Args); err != nil {
+				logf("blocked %s for %s: %v", call.Name, in.AuthorName, err)
+				results[call.ID] = err.Error()
+				continue
+			}
+			if IsApply(call.Name, call.Args) {
+				logf("APPLY %s(%s) for %s", call.Name, summarizeArgs(call.Args), in.AuthorName)
+			} else {
+				logf("tool %s(%s) for %s", call.Name, summarizeArgs(call.Args), in.AuthorName)
+			}
+
 			out, err := a.mcp.CallTool(call.Name, call.Args)
+			a.gate.NotePreview(in.ChannelID, call.Name, call.Args)
 			if err != nil {
 				out = "tool failed: " + err.Error()
 			}

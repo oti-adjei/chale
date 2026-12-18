@@ -144,6 +144,11 @@ func cmdServe() error {
 	if err != nil {
 		return err
 	}
+	// A model drives the tools here, so a destructive action must have been
+	// previewed earlier in this session before it can be applied. `chale call`
+	// deliberately does not set this: there each invocation is its own process
+	// and the human typed the command, which is the confirmation.
+	requirePreview = true
 	logf("serving %d tools over stdio", len(tools))
 	return newServer(tools).serveStdio(os.Stdin, os.Stdout)
 }

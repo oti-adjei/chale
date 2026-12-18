@@ -458,3 +458,103 @@ func TestLoadProfiles(t *testing.T) {
 		}
 	})
 }
+
+// The rule that matters: a destructive action cannot be applied in the same
+// turn it was previewed. A person must speak in between, and a model cannot
+// manufacture a human message.
+//
+// This defends against observed behaviour — asked to delete a channel, the
+// model called delete_channel with confirm=true on its own initiative, in the
+// same turn, unprompted.
+func TestDestructiveApplyNeedsASeparateTurn(t *testing.T) {
+	g := newTurnGate()
+	ch := "dm-1"
+	args := map[string]any{"channel_id": "123", "confirm": true}
+	apply := map[string]any{"channel_id": "123", "confirm": true, "dry_run": false}
+
+	t.Run("applying with no preview at all is refused", func(t *testing.T) {
+		g.BeginTurn(ch)
+		if err := g.Allow(ch, "delete_channel", apply); err == nil {
+			t.Fatal("expected refusal")
+		} else if !strings.Contains(err.Error(), "not been previewed") {
+			t.Errorf("unhelpful: %v", err)
+		}
+	})
+
+	t.Run("previewing then applying in the SAME turn is refused", func(t *testing.T) {
+		g2 := newTurnGate()
+		g2.BeginTurn(ch)
+		g2.NotePreview(ch, "delete_channel", args)
+		err := g2.Allow(ch, "delete_channel", apply)
+		if err == nil {
+			t.Fatal("a model must not approve its own destructive action within one reply")
+		}
+		if !strings.Contains(err.Error(), "same message") {
+			t.Errorf("the reason should name the problem: %v", err)
+		}
+	})
+
+	t.Run("previewed in an earlier turn is allowed", func(t *testing.T) {
+		g3 := newTurnGate()
+		g3.BeginTurn(ch)
+		g3.NotePreview(ch, "delete_channel", args)
+		g3.BeginTurn(ch) // the person replied
+		if err := g3.Allow(ch, "delete_channel", apply); err != nil {
+			t.Fatalf("should be allowed after the user spoke: %v", err)
+		}
+	})
+
+	t.Run("a preview of one target does not authorise another", func(t *testing.T) {
+		g4 := newTurnGate()
+		g4.BeginTurn(ch)
+		g4.NotePreview(ch, "delete_channel", map[string]any{"channel_id": "AAA"})
+		g4.BeginTurn(ch)
+		err := g4.Allow(ch, "delete_channel", map[string]any{"channel_id": "BBB", "dry_run": false})
+		if err == nil {
+			t.Fatal("previewing channel AAA must not authorise deleting BBB")
+		}
+	})
+
+	t.Run("approval does not leak between conversations", func(t *testing.T) {
+		g5 := newTurnGate()
+		g5.BeginTurn("dm-owner")
+		g5.NotePreview("dm-owner", "delete_channel", args)
+		g5.BeginTurn("dm-owner")
+		g5.BeginTurn("other-channel")
+		if err := g5.Allow("other-channel", "delete_channel", apply); err == nil {
+			t.Fatal("an approval in one conversation must not apply in another")
+		}
+	})
+
+	t.Run("previews and non-destructive tools are never gated", func(t *testing.T) {
+		g6 := newTurnGate()
+		g6.BeginTurn(ch)
+		// A preview (dry_run absent or true) changes nothing.
+		if err := g6.Allow(ch, "delete_channel", args); err != nil {
+			t.Errorf("a preview must not be gated: %v", err)
+		}
+		if err := g6.Allow(ch, "delete_channel", map[string]any{"channel_id": "1", "dry_run": true}); err != nil {
+			t.Errorf("an explicit dry run must not be gated: %v", err)
+		}
+		// Reads and non-destructive writes are unaffected.
+		for _, tool := range []string{"list_channels", "send_message", "create_role", "move_role"} {
+			if err := g6.Allow(ch, tool, map[string]any{"dry_run": false}); err != nil {
+				t.Errorf("%s should not be gated: %v", tool, err)
+			}
+		}
+	})
+}
+
+// Every destructive tool the server exposes must be covered by the gate;
+// adding one without listing it would silently leave it ungated.
+func TestEveryDestructiveToolIsGated(t *testing.T) {
+	for _, name := range []string{"delete_channel", "delete_message", "delete_role",
+		"remove_member_role", "kick_member", "ban_member"} {
+		if !destructiveTools[name] {
+			t.Errorf("%s is destructive but not listed in destructiveTools", name)
+		}
+	}
+	if destructiveTools["send_message"] || destructiveTools["create_channel"] {
+		t.Error("non-destructive tools must not be gated")
+	}
+}
