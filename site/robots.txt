@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://chale-lac.vercel.app/sitemap.xml

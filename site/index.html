@@ -8,15 +8,51 @@
 <meta name="theme-color" content="#ffc400" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141019" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="canonical" href="https://chale.vercel.app/">
+<link rel="apple-touch-icon" href="/favicon.svg">
+
+<!-- The canonical must be THIS deployment. chale.vercel.app belongs to an
+     unrelated site, and pointing a canonical at it hands over indexing. -->
+<link rel="canonical" href="https://chale-lac.vercel.app/">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta name="author" content="George Heavenson">
 
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="chale">
+<meta property="og:locale" content="en_GB">
 <meta property="og:title" content="chale — a Discord bot over MCP">
-<meta property="og:description" content="Your mate inside the Discord server. Zero dependencies, dry run by default, and servers you pick.">
-<meta property="og:url" content="https://chale.vercel.app/">
+<meta property="og:description" content="Your mate inside the Discord server. Ask in words; it previews before it changes anything. Zero dependencies, one static binary.">
+<meta property="og:url" content="https://chale-lac.vercel.app/">
+<meta property="og:image" content="https://chale-lac.vercel.app/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="chaleee! — Your mate inside the Discord server. A Discord bot any AI assistant can drive, over MCP.">
+
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="chale — a Discord bot over MCP">
-<meta name="twitter:description" content="Your mate inside the Discord server. Zero dependencies, dry run by default, and servers you pick.">
+<meta name="twitter:description" content="Your mate inside the Discord server. Ask in words; it previews before it changes anything.">
+<meta name="twitter:image" content="https://chale-lac.vercel.app/og.png">
+<meta name="twitter:image:alt" content="chaleee! — Your mate inside the Discord server.">
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "chale",
+  "alternateName": "chaleee",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "macOS, Linux",
+  "description": "A Discord bot any AI assistant can drive, over the Model Context Protocol. One static Go binary, zero dependencies, dry run by default.",
+  "url": "https://chale-lac.vercel.app/",
+  "image": "https://chale-lac.vercel.app/og.png",
+  "softwareVersion": "0.1.5",
+  "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+  "codeRepository": "https://github.com/oti-adjei/chale",
+  "programmingLanguage": "Go",
+  "author": { "@type": "Person", "name": "George Heavenson" },
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
 
 <script>
   // Apply a saved theme before first paint, so someone who chose dark does not

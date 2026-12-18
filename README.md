@@ -718,6 +718,16 @@ nicely in a DM, and it reads a channel you were never allowed to see.
 Replies also hardcode `allowed_mentions.parse=["users"]`, so nothing chale says
 can ping the whole server.
 
+### The site's address
+
+The deployment is **https://chale-lac.vercel.app**. Note that
+`chale.vercel.app` is an unrelated site that already existed — the canonical,
+`og:url`, sitemap and robots.txt all point at `chale-lac`, and pointing them at
+the shorter name would hand that site the indexing for this one.
+
+A custom domain would remove the ambiguity; until then the long name is the
+correct one everywhere.
+
 ### Deploying the landing page
 
 Set the Vercel project's **Root Directory** to `site`, framework preset *Other*,
