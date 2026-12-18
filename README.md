@@ -199,15 +199,73 @@ before any change), ported from
 ## Repository layout
 
 ```
-.              Go module — the MCP server itself
-web/           Landing page, deployed to Vercel as a static site
+.              Go module — the MCP server (standard library only)
+web/           Vercel deployment: landing page + Discord slash commands
+  api/           interaction endpoint (Go serverless function)
+  internal/llm/  provider-agnostic chat client
 ```
 
-### Deploying the site
+`web/` is a separate Go module so the MCP server stays dependency-free; only
+the web function pulls in the Anthropic SDK.
 
-The page is plain static HTML with no build step. On Vercel, set the project's
-**Root Directory** to `web` and deploy — framework preset *Other*, no build
-command, no output directory. `web/vercel.json` carries the headers and the CSP.
+## Talking to chale in Discord
+
+Beyond the MCP tools you drive yourself, chale answers slash commands in your
+server **and in DMs**:
+
+```
+/chale ask message:how far?        works in a channel or a DM
+/chale catchup                     summarises this channel's recent messages
+```
+
+This runs as a serverless function — Discord POSTs to it, so nothing runs when
+idle. Setup:
+
+1. Deploy `web/` (below) and copy the deployment URL.
+2. Developer Portal -> your app -> **Interactions Endpoint URL** ->
+   `https://<your-domain>/api/interactions`. Discord probes it with deliberately
+   invalid signatures and refuses the URL unless they are rejected — chale
+   returns 401 for those, so saving should succeed.
+3. Set the environment variables from `web/.env.example` in the Vercel project.
+4. Register the commands:
+
+```sh
+DISCORD_APP_ID=... BOT_TOKEN=... ./web/register-commands.sh
+# add DISCORD_GUILD_ID=... to register instantly in one server while testing
+```
+
+### Choosing a model provider
+
+chale is not tied to one vendor. `LLM_PROVIDER=openai` speaks the
+`/chat/completions` shape used by OpenAI, z.ai, Groq, OpenRouter, DeepSeek,
+Together, Mistral and local servers (Ollama, llama.cpp, LM Studio, vLLM) —
+switching between them is a base URL, a key and a model name.
+`LLM_PROVIDER=anthropic` uses the official Anthropic SDK.
+
+> A ChatGPT Plus/Pro or Claude Pro subscription does **not** include API access.
+> Those are separate products; you need an API key.
+
+### What the chat bot can and cannot do
+
+chale's bot token can reach channels that the person talking to it cannot. So:
+
+- **In a DM there are no server-reading tools at all.** The system prompt tells
+  the model it cannot see channels, and `catchup` refuses outright.
+- **`catchup` only reads the channel it was invoked in**, where Discord has
+  already established the asker can see it.
+
+Widening either of those would make chale a privilege-escalation path: ask it
+nicely in a DM, and it reads a channel you were never allowed to see.
+
+Replies also hardcode `allowed_mentions.parse=["users"]`, so nothing chale says
+can ping the whole server.
+
+### Deploying
+
+On Vercel, set the project's **Root Directory** to `web` and deploy — framework
+preset *Other*, no build command. The page is static HTML with no build step;
+`api/interactions.go` is picked up automatically as a Go function.
+`web/vercel.json` carries the headers, the CSP and the function timeout.
 
 ```sh
 cd web && vercel        # preview
