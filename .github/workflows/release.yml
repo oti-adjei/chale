@@ -40,8 +40,16 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           OUT="chale_${VERSION}_${GOOS}_${GOARCH}"
           mkdir -p "dist/$OUT"
-          go build -ldflags="-s -w" -o "dist/$OUT/chale" .
-          (cd watch && go build -ldflags="-s -w" -o "../dist/$OUT/chale-watch" .)
+          go build -ldflags="-s -w -X main.version=${VERSION}" -o "dist/$OUT/chale" .
+          (cd watch && go build -ldflags="-s -w -X main.version=${VERSION}" -o "../dist/$OUT/chale-watch" .)
+          # The artifact must report the tag it was built from.
+          if [ "$GOOS" = "linux" ] && [ "$GOARCH" = "amd64" ]; then
+            reported="$("dist/$OUT/chale" version)"
+            [ "$reported" = "chale ${VERSION}" ] || {
+              echo "version mismatch: binary reports '$reported', expected 'chale ${VERSION}'" >&2
+              exit 1
+            }
+          fi
           cp README.md LICENSE "dist/$OUT/"
           tar -C dist -czf "dist/$OUT.tar.gz" "$OUT"
           # Checksums let the installer verify what it downloaded.

@@ -19,7 +19,15 @@ import (
 	"strings"
 )
 
-const version = "0.1.0"
+// version is overwritten at build time by the release workflow:
+//
+//	go build -ldflags="-X main.version=0.1.2"
+//
+// The literal here is the fallback for a plain `go build`, and is what a
+// development build reports. It drifted once — a release shipped reporting the
+// previous version — which is why the release now injects it rather than
+// trusting this line to be updated.
+var version = "0.1.2-dev"
 
 // logf writes diagnostics to stderr. Never use stdout: under the stdio
 // transport stdout carries JSON-RPC frames and nothing else.
