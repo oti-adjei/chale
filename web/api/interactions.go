@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oti-adjei/chale/web/internal/discord"
-	"github.com/oti-adjei/chale/web/internal/llm"
+	"github.com/oti-adjei/chale/web/pkg/discord"
+	"github.com/oti-adjei/chale/web/pkg/llm"
 )
 
 // Discord's message length ceiling.

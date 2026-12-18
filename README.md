@@ -208,7 +208,7 @@ went straight to deleting with no dry run.
 .              Go module — the MCP server (standard library only, 0 deps)
 web/           Vercel deployment: landing page + Discord slash commands
   api/           interaction endpoint (Go serverless function)
-  internal/llm/  provider-agnostic chat client
+  pkg/llm/       provider-agnostic chat client
 watch/         Always-on gateway bot — DM chale like a person
 ```
 
