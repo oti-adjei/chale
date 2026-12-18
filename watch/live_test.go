@@ -46,7 +46,7 @@ func liveSetup(t *testing.T) (*Agent, *Config, func()) {
 	if err != nil {
 		t.Fatalf("starting MCP server: %v", err)
 	}
-	agent := NewAgent(cfg, mcp, NewMemory(24, time.Hour))
+	agent := NewAgent(cfg, mcp, NewMemory(24, 100_000, time.Hour))
 	return agent, cfg, mcp.Close
 }
 

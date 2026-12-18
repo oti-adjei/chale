@@ -191,11 +191,9 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 	// only "optional when a default is configured" leaves the model unable to
 	// tell, so it asks the user for an ID chale already has — which reads as
 	// the bot being broken.
-	guildArg := str("Server (guild) ID. There is no default configured, so this is required.")
+	guildArg := str("Server ID. Required — no default is configured.")
 	if cfg.DefaultGuild != "" {
-		guildArg = str("Server (guild) ID. OMIT THIS to use the already-configured default " +
-			"server — do not ask the user for it. Only pass it to target a different, " +
-			"allowlisted server.")
+		guildArg = str("Server ID. Omit for the default server; never ask the user for it.")
 	}
 
 	return []Tool{
@@ -753,7 +751,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 				"guild_id": guildArg,
 				"user_id":  str("Member's user ID."),
 				"role_id":  str("Role ID to remove."),
-				"confirm":  boolp("Must be true. Set it only when the user explicitly asked for this removal."),
+				"confirm":  boolp("Must be true to apply. Only when explicitly asked."),
 				"dry_run":  dryRunField(),
 			}, "user_id", "role_id", "confirm"),
 			Handler: func(args map[string]any) (string, error) {
@@ -796,7 +794,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 			InputSchema: schema(map[string]any{
 				"channel_id": str("Channel ID to delete."),
 				"reason":     str("Reason, recorded in the server audit log."),
-				"confirm":    boolp("Must be true. Set it only when the user explicitly asked to delete this channel."),
+				"confirm":    boolp("Must be true to apply. Only when explicitly asked."),
 				"dry_run":    dryRunField(),
 			}, "channel_id", "confirm"),
 			Handler: func(args map[string]any) (string, error) {
@@ -830,7 +828,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 			InputSchema: schema(map[string]any{
 				"guild_id": guildArg,
 				"role_id":  str("Role ID to delete."),
-				"confirm":  boolp("Must be true. Set it only when the user explicitly asked to delete this role."),
+				"confirm":  boolp("Must be true to apply. Only when explicitly asked."),
 				"dry_run":  dryRunField(),
 			}, "role_id", "confirm"),
 			Handler: func(args map[string]any) (string, error) {
@@ -868,7 +866,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 			InputSchema: schema(map[string]any{
 				"channel_id": str("Channel the message is in."),
 				"message_id": str("Message ID to delete."),
-				"confirm":    boolp("Must be true."),
+				"confirm":    boolp("Must be true to apply. Only when explicitly asked."),
 				"dry_run":    dryRunField(),
 			}, "channel_id", "message_id", "confirm"),
 			Handler: func(args map[string]any) (string, error) {
@@ -906,7 +904,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 			InputSchema: schema(map[string]any{
 				"guild_id": guildArg,
 				"user_id":  str("Member's user ID."),
-				"confirm":  boolp("Must be true. Set it only when the user explicitly asked to kick this member."),
+				"confirm":  boolp("Must be true to apply. Only when explicitly asked."),
 				"dry_run":  dryRunField(),
 			}, "user_id", "confirm"),
 			Handler: func(args map[string]any) (string, error) {
@@ -945,7 +943,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 				"guild_id":               guildArg,
 				"user_id":                str("Member's user ID."),
 				"delete_message_seconds": num("Also delete their messages from the last N seconds, 0-604800. Default 0."),
-				"confirm":                boolp("Must be true. Set it only when the user explicitly asked to ban this member."),
+				"confirm":                boolp("Must be true to apply. Only when explicitly asked."),
 				"dry_run":                dryRunField(),
 			}, "user_id", "confirm"),
 			Handler: func(args map[string]any) (string, error) {

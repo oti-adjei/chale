@@ -483,6 +483,45 @@ shape*, not the company: OpenAI, z.ai, Groq, OpenRouter, DeepSeek, Together,
 Mistral and local servers (Ollama, llama.cpp, LM Studio, vLLM) all speak it.
 `anthropic` is the other shape.
 
+### What chale remembers
+
+Conversation memory is per channel, in-process, and deliberately small.
+
+| | |
+|---|---|
+| Remembered | your message and chale's reply — **nothing else** |
+| Not remembered | tool results; they are used within the turn and discarded |
+| Cap | 24 messages or ~12KB, whichever binds first |
+| Forgotten after | 2 hours of silence in that conversation |
+| On restart | everything |
+| `reset` | clears that conversation immediately |
+
+There is no daily reset: a thread lives as long as you keep talking in it, and
+expires two hours after you stop. Your DM and a channel thread are separate
+conversations and never mix.
+
+Tool results being discarded is the important part. A channel listing is
+~550 tokens; keeping twelve of those in history would cost more than the entire
+conversation. The trade-off is that chale re-reads when you ask a follow-up
+about something it fetched earlier.
+
+### What a request actually costs
+
+Tool schemas are sent on **every** request, so the size of the tool surface is a
+fixed tax on every message:
+
+| `CHALE_TOOLS` | Tools | ≈ tokens per request |
+|---|---|---|
+| `all` (default) | 18 | 2,940 |
+| `write` | 12 | 1,840 |
+| `read` | 7 | 900 |
+
+A comma-separated list of tool names also works, for an exact set. On a free
+provider tier — Groq's allows 8,000 tokens per minute — the full set is over a
+third of the budget before you have said anything. Narrowing it is both cheaper
+and safer: `CHALE_TOOLS=read` produces a bot that cannot change anything,
+whatever it is asked.
+
 ### Rate limits
 
 A provider that returns 429 with a retry-after is waited for, once, up to 30

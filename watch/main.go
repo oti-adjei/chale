@@ -87,7 +87,10 @@ func run() error {
 	defer mcp.Close()
 	logf("MCP server up with %d tools", len(mcp.Tools))
 
-	mem := NewMemory(24, 2*time.Hour)
+	// 24 messages or ~12KB of conversation, whichever binds first, and forgotten
+	// after two hours of silence. Tool results are never stored — they are used
+	// within the turn and discarded.
+	mem := NewMemory(24, 12_000, 2*time.Hour)
 	agent := NewAgent(cfg, mcp, mem)
 
 	session, err := discordgo.New("Bot " + cfg.BotToken)

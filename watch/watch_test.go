@@ -27,7 +27,7 @@ func TestToolsOnlyForOwners(t *testing.T) {
 		{Name: "delete_channel", Description: "d", InputSchema: map[string]any{}},
 		{Name: "list_channels", Description: "l", InputSchema: map[string]any{}},
 	}}
-	a := NewAgent(testCfg(t, "owner-1"), mcp, NewMemory(10, time.Hour))
+	a := NewAgent(testCfg(t, "owner-1"), mcp, NewMemory(10, 100_000, time.Hour))
 
 	if got := len(a.tools(true)); got != 2 {
 		t.Errorf("an owner should get every tool, got %d", got)
@@ -76,7 +76,7 @@ func TestNonOwnerToolCallsAreRefused(t *testing.T) {
 
 	// A client whose CallTool would panic if ever reached: nothing should call it.
 	mcp := &MCPClient{Tools: []MCPTool{{Name: "delete_channel", InputSchema: map[string]any{}}}}
-	a := NewAgent(cfg, mcp, NewMemory(10, time.Hour))
+	a := NewAgent(cfg, mcp, NewMemory(10, 100_000, time.Hour))
 
 	out, err := a.Respond(context.Background(), Incoming{
 		ChannelID: "dm1", AuthorID: "stranger", AuthorName: "kojo",
@@ -95,7 +95,7 @@ func TestNonOwnerToolCallsAreRefused(t *testing.T) {
 
 // The DM system prompt must tell the model the truth about its own powers.
 func TestSystemPromptReflectsPrivilege(t *testing.T) {
-	a := NewAgent(testCfg(t, "owner-1"), &MCPClient{}, NewMemory(10, time.Hour))
+	a := NewAgent(testCfg(t, "owner-1"), &MCPClient{}, NewMemory(10, 100_000, time.Hour))
 
 	owner := a.systemPrompt(Incoming{IsOwner: true, IsDM: true, AuthorName: "george"})
 	if !strings.Contains(owner, "dry_run=false") {
@@ -216,7 +216,7 @@ func fmtArg(v any) string {
 // Trimming history must never orphan a tool result from its assistant message:
 // both providers reject that pairing.
 func TestMemoryNeverOrphansToolResults(t *testing.T) {
-	m := NewMemory(3, time.Hour)
+	m := NewMemory(3, 100_000, time.Hour)
 	m.Append("c", UserMsg("one"))
 	m.Append("c", Msg{Role: "assistant", Any: "a"})
 	m.Append("c", Msg{Role: "tool", Any: "r1"})
@@ -232,7 +232,7 @@ func TestMemoryNeverOrphansToolResults(t *testing.T) {
 }
 
 func TestMemoryIsolatesChannelsAndExpires(t *testing.T) {
-	m := NewMemory(10, time.Hour)
+	m := NewMemory(10, 100_000, time.Hour)
 	m.Append("dm-1", UserMsg("private"))
 	m.Append("dm-2", UserMsg("other"))
 
@@ -252,7 +252,7 @@ func TestMemoryIsolatesChannelsAndExpires(t *testing.T) {
 		t.Error("Forget must not touch other channels")
 	}
 
-	expired := NewMemory(10, -time.Second) // everything is already stale
+	expired := NewMemory(10, 100_000, -time.Second) // everything is already stale
 	expired.Append("c", UserMsg("old"))
 	if len(expired.History("c")) != 0 {
 		t.Error("stale threads should expire")
@@ -556,5 +556,70 @@ func TestEveryDestructiveToolIsGated(t *testing.T) {
 	}
 	if destructiveTools["send_message"] || destructiveTools["create_channel"] {
 		t.Error("non-destructive tools must not be gated")
+	}
+}
+
+// Counting messages is the wrong measure for conversation memory: twelve short
+// exchanges are nothing, twelve long ones can exceed a provider's entire
+// per-minute budget on their own. Memory must bind on size too.
+func TestMemoryTrimsBySize(t *testing.T) {
+	big := strings.Repeat("x", 3000)
+
+	t.Run("size binds before the message count does", func(t *testing.T) {
+		m := NewMemory(100, 8000, time.Hour) // a high message cap, a low size cap
+		for i := 0; i < 10; i++ {
+			m.Append("c", UserMsg(big))
+		}
+		got := m.History("c")
+		if len(got) >= 10 {
+			t.Errorf("size cap did not bind: kept %d messages of 3KB each", len(got))
+		}
+		if sizeOf(got) > 8000 {
+			t.Errorf("kept %d bytes, over the 8000 cap", sizeOf(got))
+		}
+		if len(got) == 0 {
+			t.Error("trimmed everything — the latest message must survive")
+		}
+	})
+
+	t.Run("message count still binds for small messages", func(t *testing.T) {
+		m := NewMemory(4, 1_000_000, time.Hour)
+		for i := 0; i < 10; i++ {
+			m.Append("c", UserMsg("short"))
+		}
+		if got := len(m.History("c")); got > 4 {
+			t.Errorf("kept %d, want at most 4", got)
+		}
+	})
+
+	t.Run("trimming by size never orphans a tool result", func(t *testing.T) {
+		m := NewMemory(100, 500, time.Hour)
+		m.Append("c", UserMsg(big))
+		m.Append("c", Msg{Role: "assistant", Shape: "openai", Any: map[string]any{"a": big}})
+		m.Append("c", Msg{Role: "tool", Shape: "openai", Any: map[string]any{"r": "result"}})
+		m.Append("c", UserMsg("next"))
+
+		got := m.History("c")
+		if len(got) > 0 && got[0].Role == "tool" {
+			t.Errorf("history begins with an orphaned tool result: %+v", got)
+		}
+	})
+}
+
+// The formatting rules exist because Discord is neither a terminal nor a web
+// page, and because the habitual assistant sign-off reads as padding in chat.
+func TestSystemPromptFormattingRules(t *testing.T) {
+	a := NewAgent(testCfg(t, "o"), &MCPClient{}, NewMemory(10, 100_000, time.Hour))
+	p := a.systemPrompt(Incoming{IsOwner: true, IsDM: true, AuthorName: "g"})
+
+	for _, want := range []string{
+		"does NOT render markdown tables",       // the one that actually breaks
+		"backticks",                             // IDs must be copyable
+		"let me know if you need anything else", // the filler to suppress
+		"Lead with the answer",
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("system prompt is missing guidance about %q", want)
+		}
 	}
 }

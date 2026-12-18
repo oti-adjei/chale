@@ -134,7 +134,14 @@ func setup() (*Discord, []Tool, error) {
 		return nil, nil, err
 	}
 	d := newDiscord(cfg.Token)
-	return d, buildTools(d, cfg), nil
+	tools, label, err := selectTools(buildTools(d, cfg))
+	if err != nil {
+		return nil, nil, err
+	}
+	if label != "all" {
+		clogf("tool set limited to %s (%d tools)", label, len(tools))
+	}
+	return d, tools, nil
 }
 
 // --- subcommands ------------------------------------------------------------

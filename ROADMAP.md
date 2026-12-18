@@ -34,6 +34,14 @@ first.
 **Per-profile limits.** `LLM_MAX_TOKENS` is global; a small local model and a
 frontier one want different ceilings.
 
+**Summarising instead of dropping.** When a thread is trimmed the oldest
+exchange is simply gone — there is no summary of what was said. For long
+sessions a short rolling summary would keep the thread coherent at a fraction
+of the tokens.
+
+**Showing what is remembered.** There is no way to ask chale what it is holding
+for a conversation, or how close it is to the cap. `reset` clears it blindly.
+
 **Token budget awareness.** A free tier of 8,000 tokens/minute is easy to
 exceed: 18 tool schemas plus a channel listing nearly filled it in one request
 before the listing was compacted. chale now honours a provider's retry-after
