@@ -489,13 +489,15 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 			}),
 			Handler: func(args map[string]any) (string, error) {
 				appID := argStr(args, "application_id")
-				if appID == "" {
-					// Fall back to chale's own application, read from the token.
-					app, err := fetchApplication(d)
-					if err != nil {
-						return "", fmt.Errorf("no application_id given, and chale could not identify its own: %w", err)
+				isSelf := appID == ""
+				if self, err := fetchApplication(d); err == nil {
+					if appID == "" {
+						appID = self.ID
+					} else if appID == self.ID {
+						isSelf = true
 					}
-					appID = app.ID
+				} else if appID == "" {
+					return "", fmt.Errorf("no application_id given, and chale could not identify its own: %w", err)
 				}
 
 				var names []string
@@ -520,6 +522,17 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 
 				var b strings.Builder
 				fmt.Fprintf(&b, "Invite link for application %s:\n\n  %s\n\n", appID, url)
+
+				// If this is chale re-inviting itself, say what would change.
+				// The link looks identical whether it adds or removes.
+				if isSelf {
+					if g, gerr := guild(args); gerr == nil {
+						if current, cerr := currentPermissions(d, g); cerr == nil {
+							diffPermissions(current, mask).render(&b)
+							b.WriteString("\n")
+						}
+					}
+				}
 				if len(granted) == 0 {
 					b.WriteString("Grants no permissions — the bot will be able to see nothing until\n")
 					b.WriteString("you give it a role, or re-invite it with permissions.\n")

@@ -922,3 +922,75 @@ func TestAuditOutcomeClassification(t *testing.T) {
 		t.Errorf("a refusal should be recorded as refused, got %q", got)
 	}
 }
+
+// Re-inviting a bot already in a server is a different operation from inviting
+// a new one, and the link looks identical either way. The difference must be
+// visible before clicking, not discovered from a 403 afterwards.
+func TestPermissionDiff(t *testing.T) {
+	const (
+		view    = 1 << 10
+		send    = 1 << 11
+		history = 1 << 16
+		audit   = 1 << 7
+		manageC = 1 << 4
+		manageR = 1 << 28
+	)
+
+	t.Run("names what would be lost", func(t *testing.T) {
+		current := int64(view | send | history | manageC | manageR)
+		requested := int64(view | send | history | audit)
+
+		d := diffPermissions(current, requested)
+		if len(d.Dropped) != 2 {
+			t.Fatalf("expected 2 dropped, got %v", d.Dropped)
+		}
+		if d.Dropped[0] != "manage_channels" || d.Dropped[1] != "manage_roles" {
+			t.Errorf("wrong permissions reported as dropped: %v", d.Dropped)
+		}
+		if len(d.Added) != 1 || d.Added[0] != "view_audit_log" {
+			t.Errorf("added = %v, want [view_audit_log]", d.Added)
+		}
+	})
+
+	t.Run("a superset drops nothing", func(t *testing.T) {
+		current := int64(view | send)
+		d := diffPermissions(current, int64(view|send|audit))
+		if len(d.Dropped) != 0 {
+			t.Errorf("nothing should be dropped, got %v", d.Dropped)
+		}
+		if len(d.Added) != 1 {
+			t.Errorf("added = %v", d.Added)
+		}
+	})
+
+	t.Run("an identical set changes nothing", func(t *testing.T) {
+		same := int64(view | send | history)
+		d := diffPermissions(same, same)
+		if len(d.Dropped) != 0 || len(d.Added) != 0 {
+			t.Errorf("expected no change, got +%v -%v", d.Added, d.Dropped)
+		}
+		var b strings.Builder
+		d.render(&b)
+		if !strings.Contains(b.String(), "nothing would change") {
+			t.Errorf("should say nothing changes: %s", b.String())
+		}
+	})
+
+	t.Run("a loss is reported before anything else", func(t *testing.T) {
+		d := diffPermissions(int64(manageR|view), int64(view|audit))
+		var b strings.Builder
+		d.render(&b)
+		out := b.String()
+		warn := strings.Index(out, "WARNING")
+		add := strings.Index(out, "Would add")
+		if warn < 0 {
+			t.Fatal("a dropped permission must produce a warning")
+		}
+		if add >= 0 && add < warn {
+			t.Error("the warning must come before the additions")
+		}
+		if !strings.Contains(out, "403") {
+			t.Error("the warning should say what the symptom will be")
+		}
+	})
+}

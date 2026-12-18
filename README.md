@@ -272,6 +272,26 @@ chale call delete_channel channel_id=123456789012345678 confirm=true dry_run=fal
 `remove_member_role`, `delete_role`, `delete_channel`, `delete_message`,
 `kick_member`, `ban_member`
 
+### Re-inviting chale
+
+Listing fewer permissions than chale already has may take the rest away: the
+set in the link is what the bot ends up with. So build the link with everything
+you want it to keep, not only the parts you are adding.
+
+`bot_invite_url` checks for you when the target is chale itself, and leads with
+anything that would be lost:
+
+```
+WARNING — chale is already in this server, and this link does NOT
+include permissions it currently has:
+  - ban_members
+  - manage_channels
+  - manage_roles
+
+Would add:
+  + view_audit_log
+```
+
 ### Adding another bot
 
 chale cannot add a bot to a server — **no bot can.** Discord requires a human
