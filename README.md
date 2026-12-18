@@ -27,13 +27,22 @@ And it works with **no MCP client at all** — see [CLI mode](#cli-mode).
 ## Install
 
 ```sh
-git clone https://github.com/oti-adjei/chale && cd chale
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/oti-adjei/chale/main/install.sh | sh
 ```
 
-Builds both binaries into `~/.local/bin` and warns if that is not on your PATH.
-`PREFIX=/usr/local ./install.sh` installs system-wide; `--no-watch` skips the
-gateway bot. Requires Go.
+Downloads the prebuilt binaries for macOS or Linux (arm64 or amd64), verifies
+their sha256 against the published checksum, and installs into `~/.local/bin`.
+No Go needed.
+
+| | |
+|---|---|
+| `PREFIX=/usr/local` | install system-wide (may need `sudo`) |
+| `VERSION=v0.1.0` | pin a release instead of taking the latest |
+| `--no-watch` | skip `chale-watch`, the gateway bot |
+| `--from-source` | build with Go rather than download |
+
+Run from inside a clone it builds from source automatically, so it installs what
+you have rather than silently replacing it with a published release.
 
 Then `chale setup`, and you are done.
 
@@ -53,19 +62,23 @@ anywhere else, so an installed copy configures itself somewhere it can find
 again. Note that a **non-empty** environment variable outranks every file; an
 exported-but-empty one does not.
 
-### A one-line installer, and Homebrew
+### Releases
 
-Both need the repository to be **public** — `raw.githubusercontent.com` and
-Homebrew formulae cannot read a private repository without credentials. The
-pieces are in place for when that changes:
+`.github/workflows/release.yml` builds `darwin`/`linux` × `arm64`/`amd64`
+tarballs with sha256 checksums on any `v*` tag:
 
-- `.github/workflows/release.yml` builds `darwin`/`linux` × `arm64`/`amd64`
-  tarballs with checksums on any `v*` tag.
-- `Formula/chale.rb.template` is the formula for a personal tap, giving
-  `brew install oti-adjei/tap/chale`.
+```sh
+git tag -a v0.2.0 -m "..." && git push origin v0.2.0
+```
+
+### Homebrew
+
+Not published yet. `Formula/chale.rb.template` is ready for a personal tap —
+copy it to `oti-adjei/homebrew-tap` as `Formula/chale.rb` with the version and
+checksums filled in, and `brew install oti-adjei/tap/chale` works.
 
 A plain `brew install chale` means homebrew-core, which has notability
-requirements (stars, forks, watchers), so a tap is the realistic route first.
+requirements (stars, forks, watchers), so a tap comes first.
 
 ## Set up
 
