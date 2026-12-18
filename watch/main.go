@@ -33,6 +33,31 @@ type Incoming struct {
 }
 
 func main() {
+	// A long-running process still needs to answer "which version are you?"
+	// without being started.
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "version", "-v", "--version":
+			fmt.Println("chale-watch " + version)
+			return
+		case "help", "-h", "--help":
+			fmt.Fprint(os.Stderr, `chale-watch — the Discord gateway bot you can DM
+
+Usage:
+  chale-watch            connect and serve (reads settings from .env or
+                         ~/.config/chale/.env; see `+"`chale setup`"+`)
+  chale-watch version
+
+Requires BOT_TOKEN, CHALE_OWNERS, LLM_API_KEY and LLM_MODEL, plus the
+Message Content intent enabled in Discord's Developer Portal.
+`)
+			return
+		default:
+			fmt.Fprintf(os.Stderr, "chale-watch: unknown argument %q (try `chale-watch help`)\n", os.Args[1])
+			os.Exit(2)
+		}
+	}
+
 	if err := run(); err != nil {
 		logf("%v", err)
 		os.Exit(1)

@@ -37,14 +37,14 @@ Needs a `move_channel` tool (set `parent_id`), which does not exist yet.
 `move_role` positions a role in the hierarchy. chale still cannot *add* a bot —
 no bot can — but it can now produce the link and prepare the server around it.
 
-## Verify chale-watch against a live connection
+## ~~Verify chale-watch against a live connection~~ — done
 
-The gateway bot is built and tested against stubs, and its Docker image is
-verified to start and complete the MCP handshake, but it has never held a real
-gateway connection. Until it has, DM conversation is unproven.
+It connects: `connected as chale#0769 — 1 server(s)`, after bringing up the MCP
+server and negotiating all 18 tools over stdio. Clean `SIGTERM` shutdown
+verified too, which is what `Restart=always` depends on.
 
-Also untested in anger: clean `SIGTERM` shutdown, which matters for
-`Restart=always` under systemd.
+What remains unproven is a **conversation**: nobody has yet DMed it and had it
+call a tool in reply. That is the one path the owner has to walk.
 
 ## Smaller gaps
 
