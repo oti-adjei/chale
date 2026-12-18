@@ -71,6 +71,21 @@ tarballs with sha256 checksums on any `v*` tag:
 git tag -a v0.2.0 -m "..." && git push origin v0.2.0
 ```
 
+A tag containing a hyphen is treated as a semver pre-release
+(`v0.2.0-beta.1`, `v1.0.0-rc.2`). GitHub keeps those out of `releases/latest`,
+which is what the installer follows, so a pre-release reaches only people who
+ask for it by name:
+
+```sh
+VERSION=v0.2.0-beta.1 sh install.sh
+```
+
+There is no separate alpha or beta *channel* — `main` is where development
+happens, and only tags produce downloadable builds. A binary built from source
+reports a `-dev` suffix (`0.1.4-dev`), which means "ahead of the last release,
+not published anywhere". That is a property of your local build, not a thing
+anyone can subscribe to.
+
 ### Homebrew
 
 Planned — see [ROADMAP.md](ROADMAP.md).

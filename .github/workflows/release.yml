@@ -55,9 +55,23 @@ jobs:
           # Checksums let the installer verify what it downloaded.
           (cd dist && shasum -a 256 "$OUT.tar.gz" > "$OUT.tar.gz.sha256")
 
+      # A tag with a hyphen is a semver pre-release: v0.2.0-beta.1, v1.0.0-rc.2.
+      # Marking it as such keeps it out of releases/latest, which is what the
+      # installer follows — so a beta reaches only people who ask for it by
+      # name (VERSION=v0.2.0-beta.1). Without this a beta tag would quietly
+      # become the default download for everyone.
+      - name: Classify the release
+        id: classify
+        run: |
+          case "$GITHUB_REF_NAME" in
+            *-*) echo "prerelease=true"  >> "$GITHUB_OUTPUT" ;;
+            *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/*.tar.gz
             dist/*.sha256
           generate_release_notes: true
+          prerelease: ${{ steps.classify.outputs.prerelease }}
