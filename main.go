@@ -27,7 +27,7 @@ import (
 // development build reports. It drifted once — a release shipped reporting the
 // previous version — which is why the release now injects it rather than
 // trusting this line to be updated.
-var version = "0.1.2-dev"
+var version = "0.1.5-dev"
 
 // logf writes diagnostics to stderr. Never use stdout: under the stdio
 // transport stdout carries JSON-RPC frames and nothing else.

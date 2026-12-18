@@ -20,7 +20,7 @@ import (
 )
 
 // version is set at build time; see the note in the root module's main.go.
-var version = "0.1.2-dev"
+var version = "0.1.5-dev"
 
 // Incoming is one message to respond to, normalised away from discordgo.
 type Incoming struct {
