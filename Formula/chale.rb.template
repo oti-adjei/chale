@@ -1,0 +1,63 @@
+# Homebrew formula template for a personal tap.
+#
+# To publish:
+#   1. Make github.com/oti-adjei/chale public — a formula cannot fetch from a
+#      private repository without credentials.
+#   2. Tag a release so the workflow builds the tarballs:
+#        git tag v0.1.0 && git push origin v0.1.0
+#   3. Create github.com/oti-adjei/homebrew-tap and copy this file there as
+#      Formula/chale.rb, substituting the version and each sha256 (the release
+#      workflow emits a .sha256 next to every tarball).
+#
+# Then anyone can:  brew install oti-adjei/tap/chale
+#
+# A plain `brew install chale` means homebrew-core, which has notability
+# requirements — a meaningful number of stars, forks and watchers — so a
+# personal tap is the realistic route until chale has users.
+class Chale < Formula
+  desc "Discord bot over the Model Context Protocol"
+  homepage "https://github.com/oti-adjei/chale"
+  version "VERSION"
+  license "MIT"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/oti-adjei/chale/releases/download/vVERSION/chale_VERSION_darwin_arm64.tar.gz"
+      sha256 "SHA256_DARWIN_ARM64"
+    end
+    on_intel do
+      url "https://github.com/oti-adjei/chale/releases/download/vVERSION/chale_VERSION_darwin_amd64.tar.gz"
+      sha256 "SHA256_DARWIN_AMD64"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/oti-adjei/chale/releases/download/vVERSION/chale_VERSION_linux_arm64.tar.gz"
+      sha256 "SHA256_LINUX_ARM64"
+    end
+    on_intel do
+      url "https://github.com/oti-adjei/chale/releases/download/vVERSION/chale_VERSION_linux_amd64.tar.gz"
+      sha256 "SHA256_LINUX_AMD64"
+    end
+  end
+
+  def install
+    bin.install "chale"
+    bin.install "chale-watch"
+  end
+
+  def caveats
+    <<~EOS
+      Set chale up with:
+        chale setup
+
+      Settings are read from ./.env if present, otherwise
+      ~/.config/chale/.env — so chale works from any directory.
+    EOS
+  end
+
+  test do
+    assert_match "chale", shell_output("#{bin}/chale version")
+  end
+end

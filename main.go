@@ -116,7 +116,7 @@ func loadDotEnv(path string) {
 
 // setup resolves configuration and builds the tool set.
 func setup() (*Discord, []Tool, error) {
-	loadDotEnv(".env")
+	loadConfigFiles()
 
 	cfg, err := loadConfig()
 	if err != nil {

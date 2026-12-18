@@ -28,8 +28,44 @@ And it works with **no MCP client at all** — see [CLI mode](#cli-mode).
 
 ```sh
 git clone https://github.com/oti-adjei/chale && cd chale
-go build -o chale .
+./install.sh
 ```
+
+Builds both binaries into `~/.local/bin` and warns if that is not on your PATH.
+`PREFIX=/usr/local ./install.sh` installs system-wide; `--no-watch` skips the
+gateway bot. Requires Go.
+
+Then `chale setup`, and you are done.
+
+### Where settings live
+
+chale reads the first of these that defines a value, so it works from any
+directory once installed:
+
+| Order | Path |
+|---|---|
+| 1 | `$CHALE_ENV` |
+| 2 | `./.env` — the project you are standing in |
+| 3 | `~/.config/chale/.env` — user-wide (`XDG_CONFIG_HOME` honoured) |
+
+`chale setup` writes to `./.env` inside a checkout and `~/.config/chale/.env`
+anywhere else, so an installed copy configures itself somewhere it can find
+again. Note that a **non-empty** environment variable outranks every file; an
+exported-but-empty one does not.
+
+### A one-line installer, and Homebrew
+
+Both need the repository to be **public** — `raw.githubusercontent.com` and
+Homebrew formulae cannot read a private repository without credentials. The
+pieces are in place for when that changes:
+
+- `.github/workflows/release.yml` builds `darwin`/`linux` × `arm64`/`amd64`
+  tarballs with checksums on any `v*` tag.
+- `Formula/chale.rb.template` is the formula for a personal tap, giving
+  `brew install oti-adjei/tap/chale`.
+
+A plain `brew install chale` means homebrew-core, which has notability
+requirements (stars, forks, watchers), so a tap is the realistic route first.
 
 ## Set up
 

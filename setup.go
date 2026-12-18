@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -127,7 +128,7 @@ func cmdSetup() error {
 
 	// Read whatever is already configured so re-running fills gaps instead of
 	// resetting everything. `chale setup` is meant to be safe to repeat.
-	loadDotEnv(".env")
+	loadConfigFiles()
 	env := map[string]string{}
 	for _, k := range envKeys {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
@@ -285,7 +286,7 @@ func cmdSetup() error {
 
 	// --- write ---------------------------------------------------------------
 	fmt.Println()
-	if err := writeEnv(".env", renderEnv(env), in); err != nil {
+	if err := writeEnv(configTarget(), renderEnv(env), in); err != nil {
 		return err
 	}
 
@@ -356,6 +357,11 @@ func writeEnv(path, content string, in *bufio.Reader) error {
 			return nil
 		}
 	}
+	if dir := filepath.Dir(path); dir != "." && dir != "" {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return fmt.Errorf("creating %s: %w", dir, err)
+		}
+	}
 	// 0600: this file holds a bot token.
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		return fmt.Errorf("writing %s: %w", path, err)
@@ -390,7 +396,7 @@ func promptSecret(prompt string) (string, error) {
 
 // cmdDoctor diagnoses an existing setup without changing anything.
 func cmdDoctor() error {
-	loadDotEnv(".env")
+	loadConfigFiles()
 	quietConfig = true
 
 	fmt.Println("chale doctor")
@@ -458,11 +464,16 @@ func cmdDoctor() error {
 	fmt.Println()
 	for _, c := range checks {
 		set := strings.TrimSpace(os.Getenv(c.key)) != ""
-		if !set && c.optional {
+		switch {
+		case set:
+			// Don't print a value's purpose next to a tick — it reads like a
+			// complaint about a setting that is perfectly fine.
+			report(true, c.key, "")
+		case c.optional:
 			fmt.Printf("  · %s — not set (%s)\n", c.key, c.why)
-			continue
+		default:
+			report(false, c.key, c.why)
 		}
-		report(set, c.key, c.why)
 	}
 
 	// Does the configured server actually resolve?

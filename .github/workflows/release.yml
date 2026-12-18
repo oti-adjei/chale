@@ -1,0 +1,55 @@
+# Builds cross-platform binaries and attaches them to a GitHub Release.
+#
+#   git tag v0.1.0 && git push origin v0.1.0
+#
+# Until the repository is public, release assets require authentication, so the
+# curl one-liner in the README will not work for anyone else yet. The artifacts
+# themselves are still produced and usable via `gh release download`.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { goos: darwin, goarch: arm64 }   # Apple silicon
+          - { goos: darwin, goarch: amd64 }   # Intel Macs
+          - { goos: linux,  goarch: arm64 }
+          - { goos: linux,  goarch: amd64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          OUT="chale_${VERSION}_${GOOS}_${GOARCH}"
+          mkdir -p "dist/$OUT"
+          go build -ldflags="-s -w" -o "dist/$OUT/chale" .
+          (cd watch && go build -ldflags="-s -w" -o "../dist/$OUT/chale-watch" .)
+          cp README.md LICENSE "dist/$OUT/"
+          tar -C dist -czf "dist/$OUT.tar.gz" "$OUT"
+          # Checksums let the installer verify what it downloaded.
+          (cd dist && shasum -a 256 "$OUT.tar.gz" > "$OUT.tar.gz.sha256")
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/*.sha256
+          generate_release_notes: true

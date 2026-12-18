@@ -423,3 +423,73 @@ func TestEmptyEnvVarDoesNotShadowDotEnv(t *testing.T) {
 		}
 	})
 }
+
+// chale must find its settings when installed on PATH and run from an
+// unrelated directory, not only from the directory it was built in.
+func TestConfigPathPrecedence(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+
+	paths := configPaths()
+	if len(paths) < 2 {
+		t.Fatalf("expected at least ./.env and a user-wide path, got %v", paths)
+	}
+	if paths[0] != ".env" {
+		t.Errorf("a project directory must take precedence, got %q first", paths[0])
+	}
+	want := filepath.Join(home, "chale", ".env")
+	if paths[len(paths)-1] != want {
+		t.Errorf("user-wide path = %q, want %q", paths[len(paths)-1], want)
+	}
+
+	t.Run("CHALE_ENV overrides everything", func(t *testing.T) {
+		t.Setenv("CHALE_ENV", "/tmp/explicit.env")
+		if got := configPaths()[0]; got != "/tmp/explicit.env" {
+			t.Errorf("got %q, want the explicit override first", got)
+		}
+	})
+}
+
+// A project checkout configures itself locally; anywhere else writes user-wide,
+// so an installed chale puts its config somewhere it can find again.
+func TestConfigTarget(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+
+	t.Run("outside a checkout, writes user-wide", func(t *testing.T) {
+		dir := t.TempDir()
+		cwd, _ := os.Getwd()
+		t.Cleanup(func() { os.Chdir(cwd) })
+		os.Chdir(dir)
+
+		want := filepath.Join(home, "chale", ".env")
+		if got := configTarget(); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("inside a checkout, writes locally", func(t *testing.T) {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "go.mod"),
+			[]byte("module github.com/oti-adjei/chale\n\ngo 1.27.1\n"), 0o644)
+		cwd, _ := os.Getwd()
+		t.Cleanup(func() { os.Chdir(cwd) })
+		os.Chdir(dir)
+
+		if got := configTarget(); got != ".env" {
+			t.Errorf("got %q, want .env", got)
+		}
+	})
+
+	t.Run("an existing file is reused wherever it is", func(t *testing.T) {
+		dir := t.TempDir()
+		cwd, _ := os.Getwd()
+		t.Cleanup(func() { os.Chdir(cwd) })
+		os.Chdir(dir)
+		os.WriteFile(".env", []byte("BOT_TOKEN=x\n"), 0o600)
+
+		if got := configTarget(); got != ".env" {
+			t.Errorf("got %q — an existing .env must be reused", got)
+		}
+	})
+}

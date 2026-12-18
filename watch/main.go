@@ -39,11 +39,12 @@ func main() {
 }
 
 func run() error {
-	// One .env for the whole project: look in the working directory, then the
-	// repository root, so running from either place works without a second copy
-	// of the same token.
-	loadDotEnv(".env")
-	loadDotEnv("../.env")
+	// Same precedence as the chale binary, so one config serves both:
+	// $CHALE_ENV, then ./.env, then ../.env (running from watch/), then
+	// ~/.config/chale/.env for an installed copy run from anywhere.
+	for _, p := range configPaths() {
+		loadDotEnv(p)
+	}
 
 	cfg, err := LoadConfig()
 	if err != nil {
