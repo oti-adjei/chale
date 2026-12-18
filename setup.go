@@ -125,29 +125,43 @@ func inviteURL(appID string, perms int64) string {
 func cmdSetup() error {
 	in := bufio.NewReader(os.Stdin)
 
+	// Read whatever is already configured so re-running fills gaps instead of
+	// resetting everything. `chale setup` is meant to be safe to repeat.
+	loadDotEnv(".env")
+	env := map[string]string{}
+	for _, k := range envKeys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			env[k] = v
+		}
+	}
+	existing := len(env) > 0
+
 	fmt.Println("chale setup")
 	fmt.Println("───────────")
 	fmt.Println()
+	if existing {
+		fmt.Println("Found existing settings; keeping them and filling in what's missing.")
+		fmt.Println()
+	}
 
-	token := strings.TrimSpace(os.Getenv("BOT_TOKEN"))
-	if token != "" {
-		fmt.Println("Using BOT_TOKEN from the environment.")
-	} else {
+	// --- token -------------------------------------------------------------
+	if env["BOT_TOKEN"] == "" {
 		fmt.Println("Create an application at https://discord.com/developers/applications,")
 		fmt.Println("open the Bot tab, press Reset Token, and paste it here.")
 		fmt.Println()
-		token, err := promptSecret("Bot token: ")
+		tok, err := promptSecret("Bot token: ")
 		if err != nil {
 			return err
 		}
-		if token == "" {
+		if tok == "" {
 			return fmt.Errorf("no token given")
 		}
-		os.Setenv("BOT_TOKEN", token)
+		env["BOT_TOKEN"] = tok
+	} else {
+		fmt.Println("  · bot token: already set")
 	}
-	token = strings.TrimSpace(os.Getenv("BOT_TOKEN"))
 
-	d := newDiscord(token)
+	d := newDiscord(env["BOT_TOKEN"])
 	app, err := fetchApplication(d)
 	if err != nil {
 		return fmt.Errorf("that token did not work: %w", err)
@@ -179,14 +193,22 @@ func cmdSetup() error {
 		}
 	}
 
-	// Server selection.
+	// Values derivable from the token are always refreshed: they cannot be
+	// wrong, and a stale copy is worse than none.
+	env["DISCORD_APP_ID"] = app.ID
+	env["DISCORD_PUBLIC_KEY"] = app.VerifyKey
+	if env["CHALE_OWNERS"] == "" && app.Owner.ID != "" {
+		env["CHALE_OWNERS"] = app.Owner.ID
+	}
+	if env["CHALE_DM_POLICY"] == "" {
+		env["CHALE_DM_POLICY"] = "owners-only"
+	}
+
+	// --- server ------------------------------------------------------------
 	guilds, err := fetchGuilds(d)
 	if err != nil {
 		return fmt.Errorf("listing servers: %w", err)
 	}
-
-	var guildID string
-	var allowed []string
 	fmt.Println()
 	if len(guilds) == 0 {
 		fmt.Println("  chale has not been invited to any server yet.")
@@ -199,47 +221,71 @@ func cmdSetup() error {
 		return nil
 	}
 
-	fmt.Println("  Servers chale is in:")
-	for i, g := range guilds {
-		owner := ""
-		if g.Owner {
-			owner = "  (you own it)"
+	if env["GUILD_ID"] != "" {
+		name := env["GUILD_ID"]
+		for _, g := range guilds {
+			if g.ID == env["GUILD_ID"] {
+				name = g.Name
+			}
 		}
-		fmt.Printf("    %d) %s%s\n", i+1, g.Name, owner)
-	}
-	fmt.Println()
-
-	if len(guilds) == 1 {
-		guildID = guilds[0].ID
-		allowed = []string{guildID}
-		fmt.Printf("  Using %s.\n", guilds[0].Name)
+		fmt.Printf("  · default server: %s\n", name)
 	} else {
-		fmt.Print("  Which one should chale act on by default? [1] ")
-		line, _ := in.ReadString('\n')
-		choice := 1
-		if n, err := strconv.Atoi(strings.TrimSpace(line)); err == nil {
-			choice = n
+		fmt.Println("  Servers chale is in:")
+		for i, g := range guilds {
+			owner := ""
+			if g.Owner {
+				owner = "  (you own it)"
+			}
+			fmt.Printf("    %d) %s%s\n", i+1, g.Name, owner)
 		}
-		if choice < 1 || choice > len(guilds) {
-			return fmt.Errorf("pick a number between 1 and %d", len(guilds))
-		}
-		guildID = guilds[choice-1].ID
-		allowed = []string{guildID}
+		fmt.Println()
+		if len(guilds) == 1 {
+			env["GUILD_ID"] = guilds[0].ID
+			fmt.Printf("  Using %s.\n", guilds[0].Name)
+		} else {
+			fmt.Print("  Which one should chale act on by default? [1] ")
+			line, _ := in.ReadString('\n')
+			choice := 1
+			if n, err := strconv.Atoi(strings.TrimSpace(line)); err == nil {
+				choice = n
+			}
+			if choice < 1 || choice > len(guilds) {
+				return fmt.Errorf("pick a number between 1 and %d", len(guilds))
+			}
+			env["GUILD_ID"] = guilds[choice-1].ID
 
-		fmt.Print("  Allow chale to act on the others too? [y/N] ")
-		line, _ = in.ReadString('\n')
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "y") {
-			allowed = allowed[:0]
-			for _, g := range guilds {
-				allowed = append(allowed, g.ID)
+			fmt.Print("  Allow chale to act on the others too? [y/N] ")
+			line, _ = in.ReadString('\n')
+			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "y") {
+				ids := make([]string, 0, len(guilds))
+				for _, g := range guilds {
+					ids = append(ids, g.ID)
+				}
+				env["CHALE_GUILDS"] = strings.Join(ids, ",")
 			}
 		}
 	}
 
-	// Write the file.
+	// --- model provider ------------------------------------------------------
 	fmt.Println()
-	env := buildEnv(token, app, guildID, allowed)
-	if err := writeEnv(".env", env, in); err != nil {
+	if env["LLM_API_KEY"] != "" && env["LLM_MODEL"] != "" {
+		fmt.Printf("  · model provider: %s, %s\n", env["LLM_PROVIDER"], env["LLM_MODEL"])
+		fmt.Print("  Reconfigure it? [y/N] ")
+		line, _ := in.ReadString('\n')
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "y") {
+			fmt.Println()
+			configureProvider(in, env)
+		}
+	} else {
+		fmt.Println("  A model provider lets you talk to chale inside Discord.")
+		fmt.Println("  Skip this and the MCP tools still work.")
+		fmt.Println()
+		configureProvider(in, env)
+	}
+
+	// --- write ---------------------------------------------------------------
+	fmt.Println()
+	if err := writeEnv(".env", renderEnv(env), in); err != nil {
 		return err
 	}
 
@@ -247,47 +293,57 @@ func cmdSetup() error {
 	fmt.Println("  Next:")
 	fmt.Println("    ./chale call list_channels        see the server")
 	fmt.Println("    ./chale doctor                   re-check this setup any time")
+	if env["LLM_API_KEY"] != "" {
+		fmt.Println("    ./watch/chale-watch              start the bot you can DM")
+	}
 	fmt.Println()
-	fmt.Println("  To add or widen permissions, re-invite with:")
+	fmt.Println("  To widen permissions, re-invite with:")
 	fmt.Println("    " + inviteURL(app.ID,
 		permViewChannels|permReadHistory|permSendMessages|
 			permManageChannels|permManageRoles|permKickMembers|permBanMembers))
-	fmt.Println()
-	fmt.Println("  Add an LLM_API_KEY and LLM_MODEL to .env to talk to chale in Discord.")
 	return nil
 }
 
-func buildEnv(token string, app *application, guildID string, allowed []string) string {
+// envKeys is every setting chale reads, in the order they are written.
+var envKeys = []string{
+	"BOT_TOKEN", "GUILD_ID", "CHALE_GUILDS",
+	"CHALE_OWNERS", "CHALE_DM_POLICY",
+	"DISCORD_APP_ID", "DISCORD_PUBLIC_KEY",
+	"LLM_PROVIDER", "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL",
+}
+
+func renderEnv(env map[string]string) string {
 	var b strings.Builder
 	b.WriteString("# Written by `chale setup`. Secrets live here — never commit this file.\n")
-	b.WriteString("# Everything below except the token was discovered from the token itself.\n\n")
+	b.WriteString("# Everything except the token and the model provider was discovered\n")
+	b.WriteString("# from the token itself. Re-run `chale setup` any time; it keeps what\n")
+	b.WriteString("# is already here and only fills in what is missing.\n\n")
 
-	b.WriteString("# --- Discord ---\n")
-	fmt.Fprintf(&b, "BOT_TOKEN=%s\n", token)
-	fmt.Fprintf(&b, "GUILD_ID=%s\n", guildID)
-	if len(allowed) > 1 {
-		fmt.Fprintf(&b, "CHALE_GUILDS=%s\n", strings.Join(allowed, ","))
-	} else {
-		b.WriteString("# CHALE_GUILDS=        # widen beyond GUILD_ID, or \"all\"\n")
+	section := func(title string, keys ...string) {
+		b.WriteString("# --- " + title + " ---\n")
+		for _, k := range keys {
+			if v := env[k]; v != "" {
+				fmt.Fprintf(&b, "%s=%s\n", k, v)
+			} else {
+				fmt.Fprintf(&b, "# %s=\n", k)
+			}
+		}
+		b.WriteString("\n")
 	}
-	b.WriteString("\n")
 
-	b.WriteString("# --- chale-watch (the gateway bot you DM) ---\n")
-	fmt.Fprintf(&b, "CHALE_OWNERS=%s\n", app.Owner.ID)
-	b.WriteString("CHALE_DM_POLICY=owners-only\n\n")
-
-	b.WriteString("# --- Slash commands, only if you deploy bot/ ---\n")
-	fmt.Fprintf(&b, "DISCORD_APP_ID=%s\n", app.ID)
-	fmt.Fprintf(&b, "DISCORD_PUBLIC_KEY=%s\n\n", app.VerifyKey)
+	section("Discord", "BOT_TOKEN", "GUILD_ID", "CHALE_GUILDS")
+	section("chale-watch (the gateway bot you DM)", "CHALE_OWNERS", "CHALE_DM_POLICY")
+	section("Slash commands, only if you deploy bot/", "DISCORD_APP_ID", "DISCORD_PUBLIC_KEY")
 
 	b.WriteString("# --- Model provider: any OpenAI-compatible API, or anthropic ---\n")
-	b.WriteString("# Base URLs: OpenAI https://api.openai.com/v1 · z.ai https://api.z.ai/api/paas/v4\n")
-	b.WriteString("#            Groq https://api.groq.com/openai/v1 · Ollama http://localhost:11434/v1\n")
-	b.WriteString("# A ChatGPT or Claude subscription does NOT include API access; you need a key.\n")
-	b.WriteString("LLM_PROVIDER=openai\n")
-	b.WriteString("LLM_BASE_URL=\n")
-	b.WriteString("LLM_API_KEY=\n")
-	b.WriteString("LLM_MODEL=\n")
+	b.WriteString("# A ChatGPT or Claude subscription does NOT include API access.\n")
+	for _, k := range []string{"LLM_PROVIDER", "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"} {
+		if v := env[k]; v != "" {
+			fmt.Fprintf(&b, "%s=%s\n", k, v)
+		} else {
+			fmt.Fprintf(&b, "%s=\n", k)
+		}
+	}
 	return b.String()
 }
 

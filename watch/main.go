@@ -232,7 +232,10 @@ func loadDotEnv(path string) {
 		}
 		key = strings.TrimSpace(key)
 		val = strings.Trim(strings.TrimSpace(val), `"'`)
-		if _, exists := os.LookupEnv(key); !exists {
+		// Only a NON-EMPTY environment variable wins. An exported-but-empty
+		// var (a shell profile, a CI job, `docker -e FOO=`) would otherwise
+		// shadow the file and look exactly like "not configured".
+		if existing, exists := os.LookupEnv(key); !exists || strings.TrimSpace(existing) == "" {
 			os.Setenv(key, val)
 		}
 	}

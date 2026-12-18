@@ -48,8 +48,16 @@ and no Developer Mode right-clicking. `setup` also reports whether the
 privileged intents are enabled, writes a single `.env` at mode 0600, and prints
 the invite URL with the permissions already set.
 
-Run it before inviting the bot and it will give you the invite link and stop;
-run it again afterwards to pick the server.
+It also offers to configure a model provider — pick from a menu (OpenAI, z.ai,
+Groq, OpenRouter, DeepSeek, Anthropic, local Ollama, or a custom endpoint) and
+the base URL is filled in for you. The key is validated immediately by listing
+the models it can reach, so a wrong key fails during setup rather than the first
+time you message chale. Skipping it is fine: the MCP tools work without one.
+
+**`setup` is safe to re-run.** It reads what is already configured, keeps it,
+and only asks about what is missing — so it works as "finish setting this up"
+as much as "start from scratch". Run it before inviting the bot and it prints
+the invite link and stops; run it again afterwards to pick the server.
 
 ```sh
 chale doctor     # re-check an existing setup and report what's wrong

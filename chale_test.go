@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -385,4 +387,39 @@ func TestAllowlistBlocksBeforeNetwork(t *testing.T) {
 			t.Error("refused call still reached the network")
 		}
 	}
+}
+
+// An exported-but-empty environment variable must not shadow a value in .env.
+// It looks identical to "not configured" and sends you hunting in the wrong
+// place — a shell profile, a CI job, or `docker -e FOO=` all produce it.
+func TestEmptyEnvVarDoesNotShadowDotEnv(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
+	if err := os.WriteFile(path, []byte("LLM_API_KEY=from-file\nLLM_MODEL=from-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("empty var is overridden by the file", func(t *testing.T) {
+		t.Setenv("LLM_API_KEY", "") // exported, but empty
+		loadDotEnv(path)
+		if got := os.Getenv("LLM_API_KEY"); got != "from-file" {
+			t.Errorf("got %q, want the file's value", got)
+		}
+	})
+
+	t.Run("whitespace-only var is also overridden", func(t *testing.T) {
+		t.Setenv("LLM_MODEL", "   ")
+		loadDotEnv(path)
+		if got := os.Getenv("LLM_MODEL"); got != "from-file" {
+			t.Errorf("got %q, want the file's value", got)
+		}
+	})
+
+	t.Run("a real value still wins over the file", func(t *testing.T) {
+		t.Setenv("LLM_API_KEY", "from-environment")
+		loadDotEnv(path)
+		if got := os.Getenv("LLM_API_KEY"); got != "from-environment" {
+			t.Errorf("got %q — a set variable must outrank the file", got)
+		}
+	})
 }
