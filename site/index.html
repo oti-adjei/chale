@@ -63,6 +63,8 @@
     --slab-ink: #1a1024;
     --term-bg:  #1a1024;
     --term-fg:  #f3eef7;
+    --reveal-bg: #1a1024;
+    --reveal-fg: #ffffff;
 
     --display: "Bricolage Grotesque", "Trebuchet MS", sans-serif;
     --text: "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -83,6 +85,8 @@
       --slab-ink: #130d1a;
       --term-bg:  #0d0a12;
       --term-fg:  #f3eef7;
+      --reveal-bg: #0d0a12;
+      --reveal-fg: #f3eef7;
     }
   }
   :root[data-theme="dark"] {
@@ -99,6 +103,8 @@
     --slab-ink: #130d1a;
     --term-bg:  #0d0a12;
     --term-fg:  #f3eef7;
+    --reveal-bg: #0d0a12;
+    --reveal-fg: #f3eef7;
   }
 
   *, *::before, *::after { box-sizing: border-box; }
@@ -474,6 +480,60 @@
     .themer { top: auto; bottom: 12px; right: 12px; }
   }
 
+  /* ===================== tier divider ===================== */
+  /* The hero slab is yellow; this one inverts to ink so the second half of the
+     page reads as a different register — a reveal, not another section. */
+  .tier-break {
+    background: var(--reveal-bg);
+    color: var(--reveal-fg);
+    border-top: 3px solid var(--reveal-bg);
+    border-bottom: 3px solid var(--reveal-bg);
+  }
+  .tier-break .wrap { padding-block: clamp(40px, 7vw, 76px); }
+  .tier-mark {
+    font-family: var(--display);
+    font-weight: 800;
+    font-size: clamp(54px, 13vw, 128px);
+    line-height: 0.85;
+    letter-spacing: -0.045em;
+    color: var(--reveal-fg);
+    margin: 0;
+  }
+  /* The extra e's are the joke: you can see the name stretch. */
+  .tier-mark .more { color: var(--sun); }
+  .tier-mark .bang { color: var(--kola); }
+  .tier-break .say { color: var(--reveal-fg); opacity: 0.62; }
+  .tier-lede {
+    max-width: 54ch;
+    margin-top: 22px;
+    font-size: clamp(17px, 2.4vw, 20px);
+    color: var(--reveal-fg);
+    opacity: 0.88;
+  }
+  .reveal-note {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--sun);
+    margin-bottom: 14px;
+  }
+
+  /* A quiet label marking which half of the page you are in. */
+  .tier-tag {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    padding: 3px 8px;
+    border-radius: 3px;
+    margin-left: 10px;
+    vertical-align: 2px;
+  }
+  .tier-tag.basic { background: var(--raise); color: var(--muted); border: 1px solid var(--rule); }
+  .tier-tag.extra { background: var(--sun); color: var(--slab-ink); }
+
   footer { border-top: 3px solid var(--ink); }
   .repo {
     color: var(--ink);
@@ -512,16 +572,16 @@
 
     <div class="facts">
       <div class="fact"><b>0</b><span>dependencies</span></div>
-      <div class="fact"><b>15</b><span>tools</span></div>
+      <div class="fact"><b>18</b><span>tools</span></div>
       <div class="fact"><b>1</b><span>static binary</span></div>
-      <div class="fact"><b>31</b><span>tests passing</span></div>
+      <div class="fact"><b>120+</b><span>tests passing</span></div>
     </div>
   </div>
 </header>
 
 <section>
   <div class="wrap">
-    <p class="eyebrow">What it is</p>
+    <p class="eyebrow">What it is<span class="tier-tag basic">the basics</span></p>
     <h2>Ask for something. It happens in your server.</h2>
     <p class="lede">
       chale exposes your Discord server as a set of tools an AI assistant can call — read a
@@ -551,8 +611,8 @@ Sent to channel 8201447..12 (message ID 1317..92).</pre>
 
 <section>
   <div class="wrap">
-    <p class="eyebrow">Tools</p>
-    <h2>Fifteen tools, sorted by what they can cost you.</h2>
+    <p class="eyebrow">Tools<span class="tier-tag basic">the basics</span></p>
+    <h2>Eighteen tools, sorted by what they can cost you.</h2>
     <p class="lede">
       Reading is free. Writing is visible to your members. Deleting and banning are hard to walk
       back. Each tier gets a gate matched to what it costs you — not one blanket rule, and not a
@@ -572,6 +632,7 @@ Sent to channel 8201447..12 (message ID 1317..92).</pre>
           <span class="chip">read_messages</span>
           <span class="chip">list_roles</span>
           <span class="chip">list_members</span>
+          <span class="chip">bot_invite_url</span>
         </div>
       </div>
 
@@ -585,6 +646,7 @@ Sent to channel 8201447..12 (message ID 1317..92).</pre>
           <span class="chip">create_channel</span>
           <span class="chip">create_role</span>
           <span class="chip">add_member_role</span>
+          <span class="chip">move_role</span>
         </div>
       </div>
 
@@ -596,6 +658,7 @@ Sent to channel 8201447..12 (message ID 1317..92).</pre>
         <div class="chips">
           <span class="chip">delete_channel</span>
           <span class="chip">delete_message</span>
+          <span class="chip">delete_role</span>
           <span class="chip">kick_member</span>
           <span class="chip">ban_member</span>
           <span class="chip">remove_member_role</span>
@@ -607,7 +670,7 @@ Sent to channel 8201447..12 (message ID 1317..92).</pre>
 
 <section>
   <div class="wrap">
-    <p class="eyebrow">Safety</p>
+    <p class="eyebrow">Safety<span class="tier-tag basic">the basics</span></p>
     <h2>Five things chale will not do.</h2>
 
     <div class="cols">
@@ -682,54 +745,7 @@ Sent to channel 8201447..12 (message ID 1317..92).</pre>
 
 <section>
   <div class="wrap">
-    <p class="eyebrow">Scope</p>
-    <h2>It reaches the servers you pick. Nothing else.</h2>
-    <p class="lede">
-      A bot token doesn't open your whole account. Discord starts the bot in
-      <strong>zero</strong> servers and it can't add itself — someone with <em>Manage Server</em> has to
-      invite it. Of the servers it's in, chale adds a second fence: an allowlist, the same shape as
-      granting a token a subset of your repositories.
-    </p>
-
-    <div class="tablewrap">
-      <table>
-        <thead>
-          <tr><th>CHALE_GUILDS</th><th>Reachable</th></tr>
-        </thead>
-        <tbody>
-          <tr><td><code>unset</code></td><td>Only the one server in <code>GUILD_ID</code> — the default</td></tr>
-          <tr><td><code>id1,id2</code></td><td>Only those servers</td></tr>
-          <tr><td><code>all</code></td><td>Every server the bot was invited to</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <div class="term">
-      <div class="term-bar"><i></i><i></i><i></i><span>scope</span></div>
-<pre><span class="p">$</span> chale call list_servers
-
-Bot is in 2 server(s):
-
-  Hobby HQ
-      id: 8201447..06   [<span class="ok">allowlisted</span>]
-  Client Project
-      id: 9933012..04   [<span class="no">NOT allowlisted — chale will refuse to act here</span>]
-
-<span class="p">$</span> chale call list_channels guild_id=9933012..04
-<span class="no">chale: server 9933012..04 is not allowlisted.</span>
-      chale may only act on: 8201447..06.
-      <span class="c">To permit it, add the ID to CHALE_GUILDS or set CHALE_GUILDS=all</span></pre>
-    </div>
-    <p class="lede" style="margin-top:22px">
-      That refusal happens <strong>before any request leaves the process</strong>. The error names what
-      is reachable and how to widen it, rather than failing silently.
-    </p>
-  </div>
-</section>
-
-<section>
-  <div class="wrap">
-    <p class="eyebrow">Dry run</p>
+    <p class="eyebrow">Dry run<span class="tier-tag basic">the basics</span></p>
     <h2>Nothing changes on the first call.</h2>
     <p class="lede">
       Every tool that writes previews instead of acting. You see exactly what would happen — with
@@ -789,43 +805,7 @@ Would post to <span class="ok">#bug-reports</span> (8201447..12):
 
 <section>
   <div class="wrap">
-    <p class="eyebrow">Portability</p>
-    <h2>Not built for one assistant.</h2>
-    <p class="lede">
-      chale speaks standard MCP, so anything MCP-capable can drive it — Claude Code, Claude Desktop,
-      Cursor, Zed, Continue, or your own code on an MCP SDK. Two choices keep it that way.
-    </p>
-
-    <div class="cols">
-      <div>
-        <h3>Versions are negotiated</h3>
-        <p>
-          chale supports <code>2024-11-05</code>, <code>2025-03-26</code> and <code>2025-06-18</code>,
-          and echoes back whichever the client asks for. Clients pinned to an older revision keep
-          working instead of breaking on a hardcoded version.
-        </p>
-      </div>
-      <div>
-        <h3>The transport is swappable</h3>
-        <p>
-          Requests run through a plain <code>handle(request)&nbsp;→&nbsp;response</code> core. stdio is
-          one driver over it; MCP's Streamable HTTP transport drops in without touching a single tool.
-        </p>
-      </div>
-      <div>
-        <h3>And it runs without any of them</h3>
-        <p>
-          <code>chale call</code> invokes any tool straight from a shell — cron, CI, a Makefile. No MCP
-          client in the picture at all.
-        </p>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section>
-  <div class="wrap">
-    <p class="eyebrow">Setup</p>
+    <p class="eyebrow">Setup<span class="tier-tag basic">the basics</span></p>
     <h2>A bot token, and only the permissions you mean.</h2>
     <p class="lede">
       Create an application in Discord's Developer Portal, copy the bot token, and invite it with the
@@ -879,6 +859,221 @@ Would post to <span class="ok">#bug-reports</span> (8201447..12):
   </div>
 </section>
 
+<section class="tier-break">
+  <div class="wrap">
+    <p class="reveal-note">And then there is the rest of it</p>
+    <h2 class="tier-mark">chal<span class="more">eee</span><span class="bang">!</span></h2>
+    <p class="say">the noise you make when you find out what else it does</p>
+    <p class="tier-lede">
+      Everything above is all most people ever need: install it, give it a token, ask it
+      for things. What follows is the deep end — several model providers at once, a bot
+      you can message like a person, slash commands for your members, and a server you
+      can describe in a file. None of it is required. All of it is there.
+    </p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="eyebrow">Scope<span class="tier-tag extra">chaleee</span></p>
+    <h2>It reaches the servers you pick. Nothing else.</h2>
+    <p class="lede">
+      A bot token doesn't open your whole account. Discord starts the bot in
+      <strong>zero</strong> servers and it can't add itself — someone with <em>Manage Server</em> has to
+      invite it. Of the servers it's in, chale adds a second fence: an allowlist, the same shape as
+      granting a token a subset of your repositories.
+    </p>
+
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr><th>CHALE_GUILDS</th><th>Reachable</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>unset</code></td><td>Only the one server in <code>GUILD_ID</code> — the default</td></tr>
+          <tr><td><code>id1,id2</code></td><td>Only those servers</td></tr>
+          <tr><td><code>all</code></td><td>Every server the bot was invited to</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="term">
+      <div class="term-bar"><i></i><i></i><i></i><span>scope</span></div>
+<pre><span class="p">$</span> chale call list_servers
+
+Bot is in 2 server(s):
+
+  Hobby HQ
+      id: 8201447..06   [<span class="ok">allowlisted</span>]
+  Client Project
+      id: 9933012..04   [<span class="no">NOT allowlisted — chale will refuse to act here</span>]
+
+<span class="p">$</span> chale call list_channels guild_id=9933012..04
+<span class="no">chale: server 9933012..04 is not allowlisted.</span>
+      chale may only act on: 8201447..06.
+      <span class="c">To permit it, add the ID to CHALE_GUILDS or set CHALE_GUILDS=all</span></pre>
+    </div>
+    <p class="lede" style="margin-top:22px">
+      That refusal happens <strong>before any request leaves the process</strong>. The error names what
+      is reachable and how to widen it, rather than failing silently.
+    </p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="eyebrow">Message it<span class="tier-tag extra">chaleee</span></p>
+    <h2>Talk to it like a person.</h2>
+    <p class="lede">
+      Run the gateway bot and chale appears in your DMs. Ask for something in words; it
+      works out which tools to call, does the reading, and answers. Follow-ups work,
+      because it keeps the thread in context.
+    </p>
+
+    <div class="term">
+      <div class="term-bar"><i></i><i></i><i></i><span>direct message</span></div>
+<pre><span class="p">you</span>    chale, what's been going on in #bug-reports?
+
+<span class="p">chale</span>  Three reports since yesterday, all about the same build error…
+
+<span class="p">you</span>    post in there that I'm looking at it
+
+<span class="p">chale</span>  Would post to <span class="ok">#bug-reports</span>: "looking at it now".
+       Nothing sent yet — go ahead?
+
+<span class="p">you</span>    yes
+
+<span class="p">chale</span>  <span class="ok">Sent.</span></pre>
+    </div>
+
+    <div class="cols">
+      <div>
+        <h3>The gate becomes a conversation</h3>
+        <p>
+          The dry run was built as a flag for terminal use. In a DM it turns into a normal
+          back-and-forth — it shows you what it would do, you say yes. Same mechanism, no
+          syntax to remember.
+        </p>
+      </div>
+      <div>
+        <h3>It drives the same binary</h3>
+        <p>
+          The bot does not reimplement the tools. It launches <code>chale serve</code> and
+          speaks MCP to it, exactly as an editor would — so every tool and every gate is
+          the one you already trust.
+        </p>
+      </div>
+      <div>
+        <h3>Only you can instruct it</h3>
+        <p>
+          Tools exist for user IDs in <code>CHALE_OWNERS</code> and for nobody else. A
+          member who messages it gets a polite line and no server access at all.
+        </p>
+      </div>
+      <div>
+        <h3>It has to live somewhere</h3>
+        <p>
+          A gateway holds an open connection, so it needs a process that stays running.
+          There is a Dockerfile and a hardened systemd unit. No inbound ports — it dials
+          out.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="eyebrow">Portability<span class="tier-tag extra">chaleee</span></p>
+    <h2>Not built for one assistant.</h2>
+    <p class="lede">
+      chale speaks standard MCP, so anything MCP-capable can drive it — Claude Code, Claude Desktop,
+      Cursor, Zed, Continue, or your own code on an MCP SDK. Two choices keep it that way.
+    </p>
+
+    <div class="cols">
+      <div>
+        <h3>Versions are negotiated</h3>
+        <p>
+          chale supports <code>2024-11-05</code>, <code>2025-03-26</code> and <code>2025-06-18</code>,
+          and echoes back whichever the client asks for. Clients pinned to an older revision keep
+          working instead of breaking on a hardcoded version.
+        </p>
+      </div>
+      <div>
+        <h3>The transport is swappable</h3>
+        <p>
+          Requests run through a plain <code>handle(request)&nbsp;→&nbsp;response</code> core. stdio is
+          one driver over it; MCP's Streamable HTTP transport drops in without touching a single tool.
+        </p>
+      </div>
+      <div>
+        <h3>And it runs without any of them</h3>
+        <p>
+          <code>chale call</code> invokes any tool straight from a shell — cron, CI, a Makefile. No MCP
+          client in the picture at all.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="eyebrow">Coming<span class="tier-tag extra">chaleee</span></p>
+    <h2>What the deep end grows into.</h2>
+    <p class="lede">
+      Not promises — the order things are likely to arrive in, and why each one is
+      waiting. Open an issue if something should move up.
+    </p>
+
+    <div class="status">
+      <div class="srow">
+        <span class="pill next">Next</span>
+        <div>
+          <h3>Describe your server in a file</h3>
+          <p>
+            Categories, channels and roles as config, with a plan you approve before
+            anything moves. The first case is adopting channels that were left outside a
+            category — non-destructive, since moving one loses nothing.
+          </p>
+        </div>
+      </div>
+      <div class="srow">
+        <span class="pill off">Planned</span>
+        <div>
+          <h3>Install with Homebrew</h3>
+          <p>
+            <code>brew install oti-adjei/tap/chale</code>. The release builds and the
+            formula exist; the tap repository does not yet.
+          </p>
+        </div>
+      </div>
+      <div class="srow">
+        <span class="pill off">Planned</span>
+        <div>
+          <h3>Pick a model mid-conversation</h3>
+          <p>
+            "chale, use the big model" — a cheap fast model for chatting, something
+            stronger when tools are in play. Waiting until there is a real case of wanting
+            it rather than a guess at which split is right.
+          </p>
+        </div>
+      </div>
+      <div class="srow">
+        <span class="pill off">Planned</span>
+        <div>
+          <h3>Channel permissions, and moving channels</h3>
+          <p>
+            chale can create a channel but not yet restrict who sees it, or move one
+            between categories. The second is a prerequisite for the config file above.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section>
   <div class="wrap">
     <p class="eyebrow">Status</p>
@@ -889,21 +1084,21 @@ Would post to <span class="ok">#bug-reports</span> (8201447..12):
         <span class="pill on">Working</span>
         <div>
           <h3>chale serve</h3>
-          <p>MCP over stdio, all 15 tools, dry run, server allowlist. 31 tests passing against the protocol layer and a stubbed HTTP server.</p>
+          <p>MCP over stdio, all 18 tools, dry run, server allowlist. Creating a channel, posting, reading back, creating and moving and deleting roles — all verified against a live Discord server.</p>
         </div>
       </div>
       <div class="srow">
-        <span class="pill off">Stubbed</span>
+        <span class="pill on">Working</span>
         <div>
-          <h3>chale watch</h3>
-          <p>An always-on bot for reacting to events live — auto-replies, welcome messages, keyword watching. Deliberately unbuilt: a 24/7 process holding moderation powers needs a job worth doing first.</p>
+          <h3>chale-watch</h3>
+          <p>The gateway bot. Connects, holds a real conversation, calls tools and answers from live server data. Told to delete something without asking, it was blocked twice and then asked — there is a test for that.</p>
         </div>
       </div>
       <div class="srow">
-        <span class="pill next">Next</span>
+        <span class="pill off">Built, undeployed</span>
         <div>
-          <h3>Blueprint apply</h3>
-          <p>Declarative server structure in a config file, with a diff you approve before anything changes. Ported from chrysalis-blueprint, which went straight to deleting with no dry run.</p>
+          <h3>Slash commands</h3>
+          <p><code>/chale ask</code> and <code>/chale catchup</code> as a serverless function. Written and tested, deployed nowhere — the gateway bot already covers DMs and mentions, so these are optional rather than missing.</p>
         </div>
       </div>
     </div>

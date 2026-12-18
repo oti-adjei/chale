@@ -8,6 +8,18 @@ who sits in your Discord server and does things when you ask.
 Single static Go binary. **No dependencies** — standard library only, no
 `discord.js`, no MCP SDK, no runtime to install.
 
+## chale, and chaleee
+
+Most of what you need is small: install it, give it a bot token, ask it for
+things from your editor or terminal. That is **chale**.
+
+Everything past that — several model providers at once with automatic fallback,
+a bot you can DM like a person, slash commands for your members, self-hosting,
+a server described in a config file — is **chaleee!**, the noise you make when
+you find out what else it does. None of it is required to use the basics, and
+sections below are marked so you can stop reading when you have what you came
+for.
+
 ## Not tied to any one client
 
 chale speaks standard MCP, so anything MCP-capable can drive it: Claude Code,
