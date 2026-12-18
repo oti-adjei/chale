@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -655,4 +657,58 @@ func TestPromptNamesSwitchedOffTools(t *testing.T) {
 			t.Error("nothing should be reported missing when everything is present")
 		}
 	})
+}
+
+// Telling someone to "restart me" is useless if they do not know how this
+// instance was started. The hint must match the actual runtime.
+func TestRuntimeHint(t *testing.T) {
+	t.Run("systemd", func(t *testing.T) {
+		t.Setenv("INVOCATION_ID", "abc123")
+		if got := runtimeHint(); !strings.Contains(got, "systemctl") {
+			t.Errorf("under systemd the hint should name systemctl, got %q", got)
+		}
+	})
+	t.Run("plain terminal", func(t *testing.T) {
+		t.Setenv("INVOCATION_ID", "")
+		t.Setenv("JOURNAL_STREAM", "")
+		got := runtimeHint()
+		if !strings.Contains(got, "Ctrl-C") {
+			t.Errorf("in a terminal the hint should say how to stop it, got %q", got)
+		}
+	})
+}
+
+// On reload the settings FILE must win. loadDotEnv deliberately lets a
+// non-empty environment variable outrank it, which is right at startup and
+// wrong on reload — nothing would ever change.
+func TestForceLoadDotEnvOverridesTheEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
+	if err := os.WriteFile(path, []byte("CHALE_TOOLS=all\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("CHALE_TOOLS", "read")
+	loadDotEnv(path)
+	if got := os.Getenv("CHALE_TOOLS"); got != "read" {
+		t.Errorf("at startup a set variable must win, got %q", got)
+	}
+
+	forceLoadDotEnv(path)
+	if got := os.Getenv("CHALE_TOOLS"); got != "all" {
+		t.Errorf("on reload the file must win, got %q", got)
+	}
+}
+
+// The prompt must point at the reload word rather than a vague restart.
+func TestPromptMentionsReload(t *testing.T) {
+	limited := &MCPClient{Tools: []MCPTool{{Name: "list_channels"}}}
+	a := NewAgent(testCfg(t, "o"), limited, NewMemory(10, 100_000, time.Hour))
+	p := a.systemPrompt(Incoming{IsOwner: true, IsDM: true, AuthorName: "g"})
+	if !strings.Contains(p, `"reload"`) {
+		t.Error("the prompt should tell the model to suggest `reload`")
+	}
+	if strings.Contains(p, "restarting you") {
+		t.Error("the vague restart instruction should be gone")
+	}
 }

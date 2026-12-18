@@ -153,8 +153,9 @@ func (a *Agent) systemPrompt(in Incoming) string {
 		// bug rather than a deliberate setting.
 		if missing := a.missingTools(); len(missing) > 0 {
 			b.WriteString("\nYou deliberately do NOT have these tools: " + strings.Join(missing, ", ") + ".\n")
-			b.WriteString("If asked for one, say plainly that it is switched off, and that they can\n")
-			b.WriteString("enable it by setting CHALE_TOOLS=all and restarting you. Do not attempt a\n")
+			b.WriteString("If asked for one, say plainly that it is switched off, and tell them how\n")
+			b.WriteString("to enable it: set CHALE_TOOLS=all in the settings file, then send you the\n")
+			b.WriteString("single word \"reload\" — no process restart needed. Do not attempt a\n")
 			b.WriteString("workaround with the tools you do have.\n")
 		}
 	} else {

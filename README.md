@@ -433,22 +433,47 @@ Needs **Message Content Intent** enabled in the Developer Portal (Bot tab) or
 every message arrives empty. The gateway dials *out*, so there are no inbound
 ports and no reverse proxy.
 
+Run **one instance at a time**. Two processes identifying as the same bot makes
+Discord drop the gateway connection with a bare `EOF`, which looks like a
+network fault rather than a duplicate.
+
 ```sh
-# Docker — builds both binaries, context is the repo root
+# Docker — 20MB image, context is the repo root
 docker build -f watch/Dockerfile -t chale-watch .
-docker run --env-file watch/.env --restart unless-stopped chale-watch
+docker run --env-file .env --restart unless-stopped chale-watch
 
 # Or a plain binary
-go build -o chale . && (cd watch && go build -o chale-watch .)
-CHALE_BIN=$PWD/chale ./watch/chale-watch
+./install.sh && chale-watch
 ```
+
+The image is built `FROM scratch`: two static binaries, a CA bundle and a
+passwd entry, nothing else. A distro base added 21MB for a process that makes
+HTTPS calls and nothing more. The cost is that there is no shell, so `docker
+exec` cannot be used to poke around — use `docker logs`, or target the build
+stage when you need one.
+
+### Changing settings without restarting
+
+Send chale the single word **`reload`** in a DM. It re-reads the settings files
+and restarts the tool server, so `CHALE_TOOLS`, `CHALE_GUILDS` and the model
+provider take effect immediately.
+
+`BOT_TOKEN` and `CHALE_OWNERS` are read once at connect time and still need a
+real restart — and chale tells you the right command for how it is actually
+running, rather than a vague "restart me":
+
+| How it is running | What it says |
+|---|---|
+| Docker | `docker restart <container>` |
+| systemd | `sudo systemctl restart chale-watch` |
+| A terminal | stop it with Ctrl-C and run `chale-watch` again |
 
 For a server, `watch/chale-watch.service` is a hardened systemd unit —
 `Restart=always` because gateway connections drop routinely, secrets in an
 `EnvironmentFile` rather than the unit, and the filesystem/syscall surface
 locked down to outbound HTTPS.
 
-Say `reset` in a DM to clear the conversation.
+Say `reset` in a DM to clear the conversation, or `reload` to pick up settings changes.
 
 ## Talking to chale in Discord
 

@@ -131,6 +131,7 @@ func handleMessage(s *discordgo.Session, m *discordgo.MessageCreate, cfg *Config
 	}
 
 	isDM := m.GuildID == ""
+	isOwner := cfg.IsOwner(m.Author.ID)
 	mentioned := false
 	for _, u := range m.Mentions {
 		if s.State != nil && s.State.User != nil && u.ID == s.State.User.ID {
@@ -142,8 +143,6 @@ func handleMessage(s *discordgo.Session, m *discordgo.MessageCreate, cfg *Config
 	if !isDM && !mentioned {
 		return
 	}
-
-	isOwner := cfg.IsOwner(m.Author.ID)
 
 	if isDM && !isOwner {
 		switch cfg.DMPolicy {
@@ -167,6 +166,19 @@ func handleMessage(s *discordgo.Session, m *discordgo.MessageCreate, cfg *Config
 	if strings.EqualFold(content, "reset") || strings.EqualFold(content, "forget") {
 		agent.mem.Forget(m.ChannelID)
 		reply(s, m.ChannelID, "Cleared — starting fresh.")
+		return
+	}
+
+	// Picking up a settings change without restarting the process. Owners only:
+	// it re-reads files and respawns the tool server.
+	if isOwner && strings.EqualFold(content, "reload") {
+		_ = s.ChannelTyping(m.ChannelID)
+		out, err := agent.Reload()
+		if err != nil {
+			logf("reload failed: %v", err)
+			out = "Reload failed: " + err.Error()
+		}
+		reply(s, m.ChannelID, out)
 		return
 	}
 
