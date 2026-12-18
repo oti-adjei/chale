@@ -190,7 +190,8 @@ Everything under Write and Destructive previews by default.
 | Piece | State |
 |---|---|
 | `chale serve` — MCP server, 15 tools | Working |
-| `web/` — landing page + slash commands | Built, needs a deploy to verify |
+| `site/` — landing page | Built, deploys as static HTML |
+| `bot/` — slash commands | Built, not deployed (optional second project) |
 | `watch/` — gateway bot, DM conversation | Built, needs a live token to verify |
 | Blueprint apply | Planned |
 
@@ -206,14 +207,20 @@ went straight to deleting with no dry run.
 
 ```
 .              Go module — the MCP server (standard library only, 0 deps)
-web/           Vercel deployment: landing page + Discord slash commands
-  api/           interaction endpoint (Go serverless function)
+site/          The landing page. Static HTML, no build step, no dependencies.
+bot/           Discord slash commands as a serverless function (optional)
+  api/           interaction endpoint
   pkg/llm/       provider-agnostic chat client
 watch/         Always-on gateway bot — DM chale like a person
 ```
 
-Three separate Go modules so the MCP server stays dependency-free. `web/`
-depends on the Anthropic SDK; `watch/` depends on discordgo.
+Each directory does one thing. `site/` and `bot/` were once a single `web/`
+folder; they were split because a landing page and a bot endpoint have nothing
+to do with each other, and because pointing Vercel at `site/` then needs no Go
+toolchain, no dependencies and no environment variables at all.
+
+Three separate Go modules keep the MCP server dependency-free: `bot/` depends on
+the Anthropic SDK, `watch/` on discordgo, the root on nothing.
 
 ## Talking to chale in a DM
 
@@ -299,16 +306,16 @@ server **and in DMs**:
 This runs as a serverless function — Discord POSTs to it, so nothing runs when
 idle. Setup:
 
-1. Deploy `web/` (below) and copy the deployment URL.
+1. Deploy `bot/` as its own Vercel project (Root Directory `bot`) and copy the URL.
 2. Developer Portal -> your app -> **Interactions Endpoint URL** ->
    `https://<your-domain>/api/interactions`. Discord probes it with deliberately
    invalid signatures and refuses the URL unless they are rejected — chale
    returns 401 for those, so saving should succeed.
-3. Set the environment variables from `web/.env.example` in the Vercel project.
+3. Set the environment variables from `bot/.env.example` in that project.
 4. Register the commands:
 
 ```sh
-DISCORD_APP_ID=... BOT_TOKEN=... ./web/register-commands.sh
+DISCORD_APP_ID=... BOT_TOKEN=... ./bot/register-commands.sh
 # add DISCORD_GUILD_ID=... to register instantly in one server while testing
 ```
 
@@ -338,12 +345,16 @@ nicely in a DM, and it reads a channel you were never allowed to see.
 Replies also hardcode `allowed_mentions.parse=["users"]`, so nothing chale says
 can ping the whole server.
 
-### Deploying
+### Deploying the landing page
 
-On Vercel, set the project's **Root Directory** to `web` and deploy — framework
-preset *Other*, no build command. The page is static HTML with no build step;
-`api/interactions.go` is picked up automatically as a Go function.
-`web/vercel.json` carries the headers, the CSP and the function timeout.
+Set the Vercel project's **Root Directory** to `site`, framework preset *Other*,
+no build command. It is static HTML: nothing is compiled, no dependencies are
+fetched, and no environment variables are needed. `site/vercel.json` carries the
+headers and the CSP.
+
+`bot/` is deliberately not part of that deployment. The slash commands are
+optional — the gateway bot in `watch/` already covers DMs and channel mentions —
+so `bot/` sits in the repo unused until you point a second Vercel project at it.
 
 ```sh
 cd web && vercel        # preview

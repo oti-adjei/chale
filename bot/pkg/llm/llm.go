@@ -3,7 +3,7 @@
 //
 // NOTE: this lives under pkg/ rather than internal/ deliberately. Vercel's Go
 // builder copies the handler into a module named `handler`, so the api package
-// compiles as `handler/api` — outside this module. A `web/internal/...` import
+// compiles as `handler/api` — outside this module. A `bot/internal/...` import
 // is then a cross-module internal import and the build fails, even though it
 // compiles fine locally. Do not rename this directory to internal/.
 //

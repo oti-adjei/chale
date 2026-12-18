@@ -1,4 +1,4 @@
-module github.com/oti-adjei/chale/web
+module github.com/oti-adjei/chale/bot
 
 go 1.27.1
 
