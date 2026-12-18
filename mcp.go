@@ -151,12 +151,27 @@ func (s *Server) handle(req *rpcRequest) *rpcResponse {
 			p.Arguments = map[string]any{}
 		}
 
-		out, err := tool.Handler(p.Arguments)
+		// Who asked. Injected by the MCP client (chale-watch knows the Discord
+		// user); never part of a tool schema, so the model cannot see it or set
+		// it, and cannot attribute an action to someone else.
+		actor := Actor{
+			ID:      stripReserved(p.Arguments, "__actor_id"),
+			Name:    stripReserved(p.Arguments, "__actor_name"),
+			Channel: stripReserved(p.Arguments, "__actor_channel"),
+		}
+
+		out, err := tool.Handler(withActor(p.Arguments, actor))
 		if err != nil {
+			record(AuditEvent{Actor: actor.Ref(), Name: actor.Name, Channel: actor.Channel,
+				Tool: p.Name, Args: summarise(p.Arguments), Outcome: outcomeFor(err),
+				Detail: err.Error()})
 			// Tool-level failures are reported in-band (isError), not as RPC
 			// errors, so the model can read and react to them.
 			return reply(toolResult(err.Error(), true), nil)
 		}
+		record(AuditEvent{Actor: actor.Ref(), Name: actor.Name, Channel: actor.Channel,
+			Tool: p.Name, Args: summarise(p.Arguments),
+			Outcome: outcomeOf(p.Name, p.Arguments, out)})
 		return reply(toolResult(out, false), nil)
 
 	default:

@@ -15,8 +15,9 @@ const apiBase = "https://discord.com/api/v10"
 
 // Discord is a minimal REST client. No gateway, no websocket, no dependencies.
 type Discord struct {
-	token string
-	http  *http.Client
+	token  string
+	http   *http.Client
+	reason string // X-Audit-Log-Reason for mutating calls
 }
 
 func newDiscord(token string) *Discord {
@@ -55,6 +56,34 @@ func (e *apiError) Error() string {
 	}
 }
 
+// reason is attached to the next mutating request as X-Audit-Log-Reason, so
+// Discord's OWN audit log records who asked for an action rather than just
+// recording that the bot did it. Any server admin can then see attribution in
+// Discord itself, without access to chale or its logs.
+func (d *Discord) withReason(reason string) *Discord {
+	clone := *d
+	clone.reason = sanitiseReason(reason)
+	return &clone
+}
+
+// sanitiseReason keeps the header valid: printable ASCII, within Discord's
+// 512-character limit.
+func sanitiseReason(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 0x20 && r < 0x7f {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte(' ')
+		}
+	}
+	out := strings.TrimSpace(b.String())
+	if len(out) > 400 {
+		out = out[:400] + "…"
+	}
+	return out
+}
+
 // do performs a request, retrying on 429 using Discord's own retry_after.
 func (d *Discord) do(method, path string, body any) (json.RawMessage, error) {
 	var payload []byte
@@ -78,6 +107,9 @@ func (d *Discord) do(method, path string, body any) (json.RawMessage, error) {
 		}
 		req.Header.Set("Authorization", "Bot "+d.token)
 		req.Header.Set("User-Agent", "chale/"+version+" (https://github.com/oti-adjei/chale)")
+		if d.reason != "" && method != http.MethodGet {
+			req.Header.Set("X-Audit-Log-Reason", d.reason)
+		}
 		if payload != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}

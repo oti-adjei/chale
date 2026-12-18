@@ -49,6 +49,8 @@ func main() {
 		err = cmdDoctor()
 	case "providers":
 		err = cmdProviders(os.Args[2:])
+	case "audit":
+		err = cmdAudit(os.Args[2:])
 	case "serve":
 		err = cmdServe()
 	case "call":
@@ -79,6 +81,7 @@ Usage:
   chale setup              Set everything up from just a bot token
   chale doctor             Check an existing setup and report problems
   chale providers          Connect, test, reorder or remove model providers
+  chale audit              Who asked chale to do what, and what happened
   chale serve              Run as an MCP server over stdio
   chale tools              List available tools
   chale call <tool> [k=v]  Invoke one tool directly, no MCP client needed
@@ -128,6 +131,7 @@ func loadDotEnv(path string) {
 // setup resolves configuration and builds the tool set.
 func setup() (*Discord, []Tool, error) {
 	loadConfigFiles()
+	initAudit()
 
 	cfg, err := loadConfig()
 	if err != nil {
@@ -220,10 +224,19 @@ func cmdCall(argv []string) error {
 		}
 	}
 
-	out, err := tool.Handler(args)
+	// The CLI changes real things, so it is audited too — with actor "cli",
+	// since there is no Discord user behind it. A command that can delete a
+	// channel while leaving no record is the wrong shape.
+	initAudit()
+	actor := Actor{Name: "cli"}
+	out, err := tool.Handler(withActor(args, actor))
 	if err != nil {
+		record(AuditEvent{Actor: actor.Ref(), Name: "cli", Tool: name,
+			Args: summarise(args), Outcome: outcomeFor(err), Detail: err.Error()})
 		return err
 	}
+	record(AuditEvent{Actor: actor.Ref(), Name: "cli", Tool: name,
+		Args: summarise(args), Outcome: outcomeOf(name, args, out)})
 	fmt.Println(out)
 	return nil
 }

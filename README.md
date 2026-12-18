@@ -283,6 +283,52 @@ prepare the server around it. The click stays yours.
 
 Everything under Write and Destructive previews by default.
 
+## Who asked for what
+
+Every tool call is recorded, in two places that answer different questions.
+
+**Discord's own audit log** gets the attribution. chale sends
+`X-Audit-Log-Reason` on every mutating call, so an entry reads:
+
+```
+[2026-12-18 16:48] chale — role deleted
+    reason: chale: delete_role, requested by Hungry (768467355667267604)
+```
+
+That is visible in Server Settings → Audit Log to any admin, with no access to
+chale or its machine. `read_audit_log` reads it back too, if chale is invited
+with the **View Audit Log** permission.
+
+**chale's own log** records what Discord cannot see: previews that changed
+nothing, and actions that were *refused*. Those never reach Discord's API at
+all, and they are exactly the entries you want when working out what happened.
+
+```sh
+chale audit                      # recent activity
+chale audit actor=Hungry         # one person
+chale audit outcome=refused      # what was blocked
+chale audit tool=delete_channel limit=100
+```
+
+```
+  2026-12-18 16:48 ·  Hungry    delete_role   role_id=1583…776
+  2026-12-18 16:48 ✓  Hungry    delete_role   role_id=1583…776 dry_run=false
+  2026-12-18 16:50 ✓  cli       create_role   name=chale-audit-cli
+
+  3 shown — 2 applied, 1 preview
+```
+
+Append-only JSON lines at `~/.local/state/chale/audit.jsonl`, mode 0600.
+`CHALE_AUDIT_LOG` moves it; setting it empty switches auditing off.
+
+The asker cannot be forged. It travels in reserved arguments that **no tool
+schema declares**, so the model never sees them and cannot attribute an action
+to someone else; the server strips them before the handler runs. There is a
+test asserting no schema exposes them.
+
+Actions taken with `chale call` are logged too, as actor `cli` — a command that
+can delete a channel while leaving no record is the wrong shape.
+
 ## The rule for destructive actions
 
 A dry-run default and a `confirm` flag are a *default* and an *instruction*, not

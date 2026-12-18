@@ -84,7 +84,7 @@ func (a *Agent) Respond(ctx context.Context, in Incoming) (string, error) {
 				logf("tool %s(%s) for %s", call.Name, summarizeArgs(call.Args), in.AuthorName)
 			}
 
-			out, err := a.mcp.CallTool(call.Name, call.Args)
+			out, err := a.mcp.CallToolAs(call.Name, call.Args, in.AuthorID, in.AuthorName, in.ChannelID)
 			a.gate.NotePreview(in.ChannelID, call.Name, call.Args)
 			if err != nil {
 				out = "tool failed: " + err.Error()

@@ -35,7 +35,7 @@ import (
 var readOnlyTools = map[string]bool{
 	"list_servers": true, "get_server": true, "list_channels": true,
 	"read_messages": true, "list_roles": true, "list_members": true,
-	"bot_invite_url": true,
+	"bot_invite_url": true, "read_audit_log": true,
 }
 
 var writeTools = map[string]bool{

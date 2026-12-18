@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -825,5 +826,99 @@ func TestGuildArgDescriptionReflectsConfiguration(t *testing.T) {
 	got = strings.ToLower(describe(noDefault, "list_channels"))
 	if !strings.Contains(got, "required") {
 		t.Errorf("with no default, the description should say it is required; got: %s", got)
+	}
+}
+
+// The actor must not be forgeable. It travels in reserved arguments that no
+// tool schema declares, so a model cannot see them or set them — and they must
+// never reach a handler as if they were real parameters.
+func TestActorIsNotForgeable(t *testing.T) {
+	d := newDiscord("t")
+	tools := buildTools(d, testConfig("100"))
+
+	t.Run("no schema exposes an actor field", func(t *testing.T) {
+		for _, tool := range tools {
+			props, _ := tool.InputSchema["properties"].(map[string]any)
+			for name := range props {
+				if strings.HasPrefix(name, "__") {
+					t.Errorf("%s exposes reserved parameter %q to the model", tool.Name, name)
+				}
+			}
+		}
+	})
+
+	t.Run("reserved arguments are stripped, not passed through", func(t *testing.T) {
+		args := map[string]any{
+			"channel_id":   "1",
+			"__actor_id":   "123",
+			"__actor_name": "george",
+		}
+		id := stripReserved(args, "__actor_id")
+		name := stripReserved(args, "__actor_name")
+		if id != "123" || name != "george" {
+			t.Errorf("not read correctly: %q %q", id, name)
+		}
+		if _, still := args["__actor_id"]; still {
+			t.Error("the reserved argument reached the handler")
+		}
+		if _, ok := args["channel_id"]; !ok {
+			t.Error("a real argument was removed")
+		}
+	})
+
+	t.Run("the audit summary never includes reserved fields", func(t *testing.T) {
+		got := summarise(map[string]any{
+			"channel_id": "1", actorKey: Actor{ID: "x"}, "__actor_id": "x",
+		})
+		if strings.Contains(got, "actor") || strings.Contains(got, "__") {
+			t.Errorf("summary leaks internals: %q", got)
+		}
+	})
+}
+
+// Attribution has to survive into Discord's own audit log, which is where a
+// server admin looks — not into chale's log alone.
+func TestAuditReason(t *testing.T) {
+	a := Actor{ID: "768467355667267604", Name: "Hungry"}
+	got := a.Reason("delete_channel")
+	for _, want := range []string{"delete_channel", "Hungry", "768467355667267604"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("reason should mention %q: %s", want, got)
+		}
+	}
+
+	t.Run("the CLI is identified as such", func(t *testing.T) {
+		if got := (Actor{}).Reason("delete_role"); !strings.Contains(got, "command line") {
+			t.Errorf("got %q", got)
+		}
+	})
+
+	t.Run("the header stays valid", func(t *testing.T) {
+		// Newlines would break the header; Discord caps it at 512.
+		got := sanitiseReason("line one\nline two\x00" + strings.Repeat("x", 600))
+		if strings.ContainsAny(got, "\n\x00") {
+			t.Error("control characters survived into a header value")
+		}
+		if len(got) > 512 {
+			t.Errorf("reason is %d chars, over Discord's limit", len(got))
+		}
+	})
+}
+
+// A dry run must be recorded as a preview, never as a change.
+func TestAuditOutcomeClassification(t *testing.T) {
+	cases := []struct{ tool, out, want string }{
+		{"delete_channel", "DRY RUN — nothing was changed.\n\nWould…", "preview"},
+		{"delete_channel", "Deleted #x (1). This cannot be undone.", "applied"},
+		{"list_channels", "46 channels in 8 categories.", "read"},
+		{"send_message", "Sent to channel 1 (message ID 2).", "applied"},
+	}
+	for _, c := range cases {
+		if got := outcomeOf(c.tool, nil, c.out); got != c.want {
+			t.Errorf("%s %q => %q, want %q", c.tool, c.out[:20], got, c.want)
+		}
+	}
+	if got := outcomeFor(fmt.Errorf("refused: not confirmed")); got != "refused" {
+		t.Errorf("a refusal should be recorded as refused, got %q", got)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Tool is one callable capability. Handlers return text for the caller, or an
@@ -428,6 +429,45 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 		},
 
 		{
+			Name: "read_audit_log",
+			Description: "Read the server's Discord audit log: who created, deleted or changed " +
+				"things, when, and why. Covers actions by everyone, not just chale. Needs the " +
+				"View Audit Log permission.",
+			InputSchema: schema(map[string]any{
+				"guild_id": guildArg,
+				"limit":    num("How many entries, 1-100. Default 25."),
+				"user_id":  str("Only actions by this user."),
+			}),
+			Handler: func(args map[string]any) (string, error) {
+				g, err := guild(args)
+				if err != nil {
+					return "", err
+				}
+				limit := argInt(args, "limit", 25)
+				if limit < 1 {
+					limit = 1
+				}
+				if limit > 100 {
+					limit = 100
+				}
+				params := url.Values{"limit": {strconv.Itoa(limit)}}
+				if u := argStr(args, "user_id"); u != "" {
+					params.Set("user_id", u)
+				}
+
+				raw, err := d.get("/guilds/"+url.PathEscape(g)+"/audit-logs", params)
+				if err != nil {
+					if ae, ok := err.(*apiError); ok && ae.Status == http.StatusForbidden {
+						return "", fmt.Errorf("chale cannot read the audit log — it needs the " +
+							"View Audit Log permission. Re-invite it with that ticked, using " +
+							"bot_invite_url with \"view_audit_log\" in the permissions")
+					}
+					return "", err
+				}
+				return renderAuditLog(raw), nil
+			},
+		},
+		{
 			Name: "bot_invite_url",
 			Description: "Build the OAuth2 invite link for a Discord application, with the permissions " +
 				"you specify. Use this to add ANOTHER bot to a server, or to re-invite chale with " +
@@ -537,7 +577,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 					body["message_reference"] = map[string]any{"message_id": r}
 				}
 
-				raw, err := d.do(http.MethodPost, "/channels/"+url.PathEscape(ch)+"/messages", body)
+				raw, err := d.withReason(actorOf(args).Reason("send_message")).do(http.MethodPost, "/channels/"+url.PathEscape(ch)+"/messages", body)
 				if err != nil {
 					return "", err
 				}
@@ -590,7 +630,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 				if t := argStr(args, "topic"); t != "" {
 					body["topic"] = t
 				}
-				raw, err := d.do(http.MethodPost, "/guilds/"+url.PathEscape(g)+"/channels", body)
+				raw, err := d.withReason(actorOf(args).Reason("create_channel")).do(http.MethodPost, "/guilds/"+url.PathEscape(g)+"/channels", body)
 				if err != nil {
 					return "", err
 				}
@@ -638,7 +678,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 					}
 					body["color"] = n
 				}
-				raw, err := d.do(http.MethodPost, "/guilds/"+url.PathEscape(g)+"/roles", body)
+				raw, err := d.withReason(actorOf(args).Reason("create_role")).do(http.MethodPost, "/guilds/"+url.PathEscape(g)+"/roles", body)
 				if err != nil {
 					return "", err
 				}
@@ -676,7 +716,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 					return preview(fmt.Sprintf("Would give %s to %s in %s.",
 						name.role(g, role), name.member(g, user), name.guild(g))), nil
 				}
-				_, err = d.do(http.MethodPut, fmt.Sprintf("/guilds/%s/members/%s/roles/%s",
+				_, err = d.withReason(actorOf(args).Reason("add_member_role")).do(http.MethodPut, fmt.Sprintf("/guilds/%s/members/%s/roles/%s",
 					url.PathEscape(g), url.PathEscape(user), url.PathEscape(role)), nil)
 				if err != nil {
 					return "", err
@@ -734,7 +774,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 				}
 
 				// Discord takes a list of {id, position} pairs.
-				_, err = d.do(http.MethodPatch, "/guilds/"+url.PathEscape(g)+"/roles",
+				_, err = d.withReason(actorOf(args).Reason("move_role")).do(http.MethodPatch, "/guilds/"+url.PathEscape(g)+"/roles",
 					[]map[string]any{{"id": role, "position": pos}})
 				if err != nil {
 					return "", err
@@ -780,7 +820,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 				if err := needsPriorPreview("remove_member_role", args); err != nil {
 					return "", err
 				}
-				_, err = d.do(http.MethodDelete, fmt.Sprintf("/guilds/%s/members/%s/roles/%s",
+				_, err = d.withReason(actorOf(args).Reason("remove_member_role")).do(http.MethodDelete, fmt.Sprintf("/guilds/%s/members/%s/roles/%s",
 					url.PathEscape(g), url.PathEscape(user), url.PathEscape(role)), nil)
 				if err != nil {
 					return "", err
@@ -815,7 +855,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 				if err := needsPriorPreview("delete_channel", args); err != nil {
 					return "", err
 				}
-				if _, err := d.do(http.MethodDelete, "/channels/"+url.PathEscape(ch), nil); err != nil {
+				if _, err := d.withReason(actorOf(args).Reason("delete_channel")).do(http.MethodDelete, "/channels/"+url.PathEscape(ch), nil); err != nil {
 					return "", err
 				}
 				return fmt.Sprintf("Deleted %s. This cannot be undone.", target), nil
@@ -853,7 +893,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 				if err := needsPriorPreview("delete_role", args); err != nil {
 					return "", err
 				}
-				if _, err := d.do(http.MethodDelete,
+				if _, err := d.withReason(actorOf(args).Reason("delete_role")).do(http.MethodDelete,
 					fmt.Sprintf("/guilds/%s/roles/%s", url.PathEscape(g), url.PathEscape(role)), nil); err != nil {
 					return "", err
 				}
@@ -890,7 +930,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 				if err := needsPriorPreview("delete_message", args); err != nil {
 					return "", err
 				}
-				_, err = d.do(http.MethodDelete, fmt.Sprintf("/channels/%s/messages/%s",
+				_, err = d.withReason(actorOf(args).Reason("delete_message")).do(http.MethodDelete, fmt.Sprintf("/channels/%s/messages/%s",
 					url.PathEscape(ch), url.PathEscape(msg)), nil)
 				if err != nil {
 					return "", err
@@ -928,7 +968,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 				if err := needsPriorPreview("kick_member", args); err != nil {
 					return "", err
 				}
-				_, err = d.do(http.MethodDelete, fmt.Sprintf("/guilds/%s/members/%s",
+				_, err = d.withReason(actorOf(args).Reason("kick_member")).do(http.MethodDelete, fmt.Sprintf("/guilds/%s/members/%s",
 					url.PathEscape(g), url.PathEscape(user)), nil)
 				if err != nil {
 					return "", err
@@ -978,7 +1018,7 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 				if err := needsPriorPreview("ban_member", args); err != nil {
 					return "", err
 				}
-				_, err = d.do(http.MethodPut, fmt.Sprintf("/guilds/%s/bans/%s",
+				_, err = d.withReason(actorOf(args).Reason("ban_member")).do(http.MethodPut, fmt.Sprintf("/guilds/%s/bans/%s",
 					url.PathEscape(g), url.PathEscape(user)),
 					map[string]any{"delete_message_seconds": secs})
 				if err != nil {
@@ -1087,4 +1127,87 @@ func renderChannelTree(raw json.RawMessage) string {
 		}
 	}
 	return b.String()
+}
+
+// auditActions names Discord's audit-log action types, so entries read as
+// English rather than as integers.
+var auditActions = map[int]string{
+	1: "server updated", 10: "channel created", 11: "channel updated", 12: "channel deleted",
+	13: "channel permission added", 14: "channel permission updated", 15: "channel permission removed",
+	20: "member kicked", 21: "members pruned", 22: "member banned", 23: "member unbanned",
+	24: "member updated", 25: "member roles updated", 26: "members moved", 27: "member disconnected",
+	28: "bot added", 30: "role created", 31: "role updated", 32: "role deleted",
+	40: "invite created", 42: "invite deleted", 50: "webhook created", 52: "webhook deleted",
+	60: "emoji created", 62: "emoji deleted", 72: "message deleted", 73: "messages bulk deleted",
+	74: "message pinned", 75: "message unpinned", 80: "integration created",
+	82: "integration deleted", 83: "stage started", 85: "stage ended",
+	110: "thread created", 111: "thread updated", 112: "thread deleted",
+}
+
+// renderAuditLog turns Discord's audit log into something readable. The reason
+// field is the important column: chale writes who asked for an action there, so
+// an entry shows both the bot that acted and the person behind it.
+func renderAuditLog(raw json.RawMessage) string {
+	var log struct {
+		Entries []struct {
+			ID         string `json:"id"`
+			ActionType int    `json:"action_type"`
+			UserID     string `json:"user_id"`
+			TargetID   string `json:"target_id"`
+			Reason     string `json:"reason"`
+		} `json:"audit_log_entries"`
+		Users []struct {
+			ID       string `json:"id"`
+			Username string `json:"username"`
+			Global   string `json:"global_name"`
+		} `json:"users"`
+	}
+	if err := json.Unmarshal(raw, &log); err != nil {
+		return pretty(raw)
+	}
+	if len(log.Entries) == 0 {
+		return "No audit log entries."
+	}
+
+	names := map[string]string{}
+	for _, u := range log.Users {
+		n := u.Global
+		if n == "" {
+			n = u.Username
+		}
+		names[u.ID] = n
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d audit log entries, newest first:\n\n", len(log.Entries))
+	for _, e := range log.Entries {
+		action := auditActions[e.ActionType]
+		if action == "" {
+			action = fmt.Sprintf("action %d", e.ActionType)
+		}
+		who := names[e.UserID]
+		if who == "" {
+			who = e.UserID
+		}
+		// Discord snowflakes encode their creation time.
+		fmt.Fprintf(&b, "  [%s] %s — %s\n", snowflakeTime(e.ID), who, action)
+		if e.TargetID != "" {
+			fmt.Fprintf(&b, "      target: %s\n", e.TargetID)
+		}
+		if e.Reason != "" {
+			fmt.Fprintf(&b, "      reason: %s\n", e.Reason)
+		}
+	}
+	return b.String()
+}
+
+// snowflakeTime extracts the timestamp Discord encodes in an ID.
+func snowflakeTime(id string) string {
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return "?"
+	}
+	const discordEpoch = 1420070400000
+	ms := (n >> 22) + discordEpoch
+	return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04")
 }

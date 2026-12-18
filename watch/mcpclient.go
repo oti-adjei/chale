@@ -101,6 +101,26 @@ func StartMCP(binary string, env []string) (*MCPClient, error) {
 
 // CallTool invokes one tool and returns its text output.
 func (c *MCPClient) CallTool(name string, args map[string]any) (string, error) {
+	return c.CallToolAs(name, args, "", "", "")
+}
+
+// CallToolAs invokes a tool on behalf of a specific person.
+//
+// The actor travels in reserved arguments that no tool schema declares, so the
+// model cannot see them, cannot set them, and cannot attribute an action to
+// somebody else. The server strips them before the handler runs, records them
+// in the audit log, and puts the attribution in Discord's own audit log.
+func (c *MCPClient) CallToolAs(name string, args map[string]any, actorID, actorName, channel string) (string, error) {
+	if actorID != "" || actorName != "" || channel != "" {
+		merged := make(map[string]any, len(args)+3)
+		for k, v := range args {
+			merged[k] = v
+		}
+		merged["__actor_id"] = actorID
+		merged["__actor_name"] = actorName
+		merged["__actor_channel"] = channel
+		args = merged
+	}
 	raw, err := c.call("tools/call", map[string]any{"name": name, "arguments": args})
 	if err != nil {
 		return "", err

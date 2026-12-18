@@ -86,9 +86,23 @@ verified too, which is what `Restart=always` depends on.
 What remains unproven is a **conversation**: nobody has yet DMed it and had it
 call a tool in reply. That is the one path the owner has to walk.
 
+## Reliability
+
+**Gateway health, not just process health.** discordgo reconnects on its own,
+but a permanently failed connection leaves the process alive and silent —
+`Restart=always` cannot see that. A watchdog that restarts when the gateway has
+been down past a threshold would.
+
+**The approval flow under failure.** The gates are tested for the happy path
+and adversarially, but not against a provider timing out mid-approval, a tool
+call retried after a network error, or a reply the model phrases ambiguously.
+That matters more than any remaining megabyte in the image.
+
 ## Smaller gaps
 
 - `move_channel` — reparent a channel; prerequisite for blueprint apply
+- Audit log rotation — `audit.jsonl` grows without bound
+- Asking chale about its own log in a DM, rather than only `chale audit`
 - Validate an `application_id` passed to `bot_invite_url`; Discord serves the
   authorise page for a nonexistent app and only errors client-side, so a typo
   produces a link that looks fine and fails on click
