@@ -170,7 +170,7 @@ func cmdAudit(argv []string) error {
 	}
 
 	mark := map[string]string{
-		"applied": "✓", "preview": "·", "refused": "✗", "error": "!",
+		"applied": "✓", "preview": "·", "refused": "✗", "error": "!", "read": "–",
 	}
 	fmt.Printf("%s\n\n", auditPath)
 	for _, e := range events {
