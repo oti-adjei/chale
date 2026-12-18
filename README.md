@@ -512,15 +512,32 @@ fixed tax on every message:
 
 | `CHALE_TOOLS` | Tools | ≈ tokens per request |
 |---|---|---|
-| `all` (default) | 18 | 2,940 |
-| `write` | 12 | 1,840 |
+| `write` **(default)** | 12 | 1,840 |
 | `read` | 7 | 900 |
+| `all` | 18 | 2,940 |
 
-A comma-separated list of tool names also works, for an exact set. On a free
-provider tier — Groq's allows 8,000 tokens per minute — the full set is over a
-third of the budget before you have said anything. Narrowing it is both cheaper
-and safer: `CHALE_TOOLS=read` produces a bot that cannot change anything,
-whatever it is asked.
+A comma-separated list of tool names also works, for an exact set.
+
+**`write` is the default**, so out of the box chale can read, post, and create
+channels and roles — but the six irreversible tools (`delete_channel`,
+`delete_message`, `delete_role`, `remove_member_role`, `kick_member`,
+`ban_member`) are **not present at all**. Not gated: absent. No sequence of
+messages reaches them.
+
+It is not `read` by default because a default everyone immediately overrides
+protects nobody — and posting is most of what chale is for. It is not `all`
+because deleting a channel should be a decision you made, not one you got by
+not having an opinion.
+
+When a tool is switched off, chale says so and how to change it, rather than
+failing in a way that looks like a bug:
+
+> I can't delete channels — that tool's turned off. Enable it by setting
+> `CHALE_TOOLS=all` and restarting me.
+
+On a free provider tier — Groq's allows 8,000 tokens per minute — the full set
+is over a third of the budget before you have said anything, so narrowing is
+cheaper and safer at once.
 
 ### Rate limits
 

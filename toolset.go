@@ -17,10 +17,20 @@ import (
 // matter what it is asked — a smaller surface is cheaper AND safer.
 //
 //	read    read-only tools
-//	write   read + non-destructive writes (post, create)
-//	all     everything, including destructive (default)
+//	write   read + non-destructive writes (the DEFAULT)
+//	all     everything, including the six irreversible tools
 //
 // A comma-separated list of tool names also works, for an exact set.
+//
+// "write" is the default rather than "all" because the irreversible tools —
+// delete_channel, delete_message, delete_role, remove_member_role,
+// kick_member, ban_member — should be a deliberate choice, not something you
+// get by not having an opinion. Under "write" they are not gated, they are
+// absent: there is no sequence of messages that reaches them.
+//
+// It is not "read" because a default everyone immediately overrides protects
+// nobody. Posting and creating are what chale is for, they are reversible by
+// hand, and they already sit behind the dry-run and confirmation rules.
 
 var readOnlyTools = map[string]bool{
 	"list_servers": true, "get_server": true, "list_channels": true,
@@ -37,7 +47,7 @@ var writeTools = map[string]bool{
 func selectTools(all []Tool) ([]Tool, string, error) {
 	spec := strings.TrimSpace(os.Getenv("CHALE_TOOLS"))
 	if spec == "" {
-		spec = "all"
+		spec = "write"
 	}
 
 	var keep func(name string) bool
@@ -86,4 +96,22 @@ func selectTools(all []Tool) ([]Tool, string, error) {
 		return nil, "", fmt.Errorf("CHALE_TOOLS=%q selects no tools", spec)
 	}
 	return out, label, nil
+}
+
+// ExcludedTools names what the current selection leaves out, so the model can
+// say why it cannot do something and how to enable it — rather than failing in
+// a way that looks like a bug.
+func ExcludedTools(all, selected []Tool) []string {
+	have := map[string]bool{}
+	for _, t := range selected {
+		have[t.Name] = true
+	}
+	var missing []string
+	for _, t := range all {
+		if !have[t.Name] {
+			missing = append(missing, t.Name)
+		}
+	}
+	sort.Strings(missing)
+	return missing
 }

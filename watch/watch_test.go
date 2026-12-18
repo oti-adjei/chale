@@ -623,3 +623,36 @@ func TestSystemPromptFormattingRules(t *testing.T) {
 		}
 	}
 }
+
+// A tool being switched off must read as a setting, not a malfunction. Without
+// telling the model what it is missing, it just says "I can't do that", which
+// looks like a bug and invites a workaround attempt.
+func TestPromptNamesSwitchedOffTools(t *testing.T) {
+	limited := &MCPClient{Tools: []MCPTool{
+		{Name: "list_channels"}, {Name: "send_message"}, {Name: "create_role"},
+	}}
+	a := NewAgent(testCfg(t, "o"), limited, NewMemory(10, 100_000, time.Hour))
+	p := a.systemPrompt(Incoming{IsOwner: true, IsDM: true, AuthorName: "g"})
+
+	for _, want := range []string{"delete_channel", "ban_member", "CHALE_TOOLS=all"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt should mention %q so the model can explain the limit; got:\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, "deliberately do NOT have these tools: list_channels") {
+		t.Error("a tool that IS available must not be listed as missing")
+	}
+
+	t.Run("with every tool present, nothing is claimed missing", func(t *testing.T) {
+		full := &MCPClient{}
+		for _, n := range []string{"delete_channel", "delete_message", "delete_role",
+			"remove_member_role", "kick_member", "ban_member", "send_message",
+			"create_channel", "create_role", "add_member_role", "move_role"} {
+			full.Tools = append(full.Tools, MCPTool{Name: n})
+		}
+		a2 := NewAgent(testCfg(t, "o"), full, NewMemory(10, 100_000, time.Hour))
+		if got := a2.systemPrompt(Incoming{IsOwner: true, IsDM: true}); strings.Contains(got, "deliberately do NOT have") {
+			t.Error("nothing should be reported missing when everything is present")
+		}
+	})
+}

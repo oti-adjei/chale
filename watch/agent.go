@@ -100,6 +100,23 @@ func (a *Agent) Respond(ctx context.Context, in Incoming) (string, error) {
 	return "chale got stuck working on that — too many steps. Try asking for something narrower.", nil
 }
 
+// missingTools names the tools excluded by the current CHALE_TOOLS selection.
+func (a *Agent) missingTools() []string {
+	have := map[string]bool{}
+	for _, t := range a.mcp.Tools {
+		have[t.Name] = true
+	}
+	var out []string
+	for _, name := range []string{"delete_channel", "delete_message", "delete_role",
+		"remove_member_role", "kick_member", "ban_member", "send_message",
+		"create_channel", "create_role", "add_member_role", "move_role"} {
+		if !have[name] {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 func (a *Agent) systemPrompt(in Incoming) string {
 	var b strings.Builder
 	b.WriteString("You are chale — Ghanaian Pidgin for \"friend\" or \"mate\". ")
@@ -131,6 +148,15 @@ func (a *Agent) systemPrompt(in Incoming) string {
 		b.WriteString("  exact thing.\n")
 		b.WriteString("- Never invent IDs; look them up first. A server ID is never needed — omit it.\n")
 		b.WriteString("- If a tool refuses, tell them what it said. Do not work around it.\n")
+
+		// Without this the model just says "I can't do that", which reads as a
+		// bug rather than a deliberate setting.
+		if missing := a.missingTools(); len(missing) > 0 {
+			b.WriteString("\nYou deliberately do NOT have these tools: " + strings.Join(missing, ", ") + ".\n")
+			b.WriteString("If asked for one, say plainly that it is switched off, and that they can\n")
+			b.WriteString("enable it by setting CHALE_TOOLS=all and restarting you. Do not attempt a\n")
+			b.WriteString("workaround with the tools you do have.\n")
+		}
 	} else {
 		b.WriteString("You are talking to " + in.AuthorName + ", an ordinary member. ")
 		b.WriteString("You have no tools and no access to any server's contents from here. ")

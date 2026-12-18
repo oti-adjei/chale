@@ -134,12 +134,16 @@ func setup() (*Discord, []Tool, error) {
 		return nil, nil, err
 	}
 	d := newDiscord(cfg.Token)
-	tools, label, err := selectTools(buildTools(d, cfg))
+	all := buildTools(d, cfg)
+	tools, label, err := selectTools(all)
 	if err != nil {
 		return nil, nil, err
 	}
-	if label != "all" {
-		clogf("tool set limited to %s (%d tools)", label, len(tools))
+	if label == "all" {
+		clogf("all %d tools enabled, including irreversible ones", len(tools))
+	} else {
+		clogf("tool set: %s (%d of %d) — set CHALE_TOOLS=all to include the rest",
+			label, len(tools), len(all))
 	}
 	return d, tools, nil
 }
