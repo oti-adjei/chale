@@ -17,6 +17,31 @@ A plain `brew install chale` means homebrew-core, which has notability
 requirements (stars, forks, watchers). A personal tap works identically for
 anyone pointed at it, so it comes first.
 
+## Model providers — what is deferred
+
+Several providers with automatic fallback landed already. These did not:
+
+**Manual switching.** `chale, use the big model` in a DM, or a `model:` option
+on the slash command. Needs a way to express the choice, and somewhere to
+remember it per conversation. Worth doing once there is a case of actually
+wanting it rather than guessing which.
+
+**Per-purpose routing.** A cheap fast model for plain chat, a stronger one when
+tools are in play. The hooks exist — the agent already knows whether tools were
+offered — but which split is right is a tuning decision that needs real usage
+first.
+
+**Per-profile limits.** `LLM_MAX_TOKENS` is global; a small local model and a
+frontier one want different ceilings.
+
+**Health memory.** Fallback is stateless, so a dead first provider is retried on
+every message, paying its latency each time. Remembering a recent failure for a
+few minutes would skip it.
+
+**Reporting which provider answered.** `Reply.Profile` carries it and the logs
+show it, but nothing surfaces it in Discord. Useful when debugging why an
+answer looked off.
+
 ## Blueprint apply
 
 Declarative server structure with a plan you approve before anything changes —

@@ -49,14 +49,14 @@ func (a *Agent) Respond(ctx context.Context, in Incoming) (string, error) {
 
 		if len(reply.Calls) == 0 {
 			a.mem.Append(in.ChannelID, UserMsg(in.Content))
-			a.mem.Append(in.ChannelID, Msg{Role: "assistant", Any: reply.Raw})
+			a.mem.Append(in.ChannelID, Msg{Role: "assistant", Any: reply.Raw, Shape: reply.Shape})
 			if reply.Text == "" {
 				return "chale had nothing to say.", nil
 			}
 			return reply.Text, nil
 		}
 
-		history = append(history, Msg{Role: "assistant", Any: reply.Raw})
+		history = append(history, Msg{Role: "assistant", Any: reply.Raw, Shape: reply.Shape})
 
 		results := make(map[string]string, len(reply.Calls))
 		for _, call := range reply.Calls {
@@ -77,7 +77,7 @@ func (a *Agent) Respond(ctx context.Context, in Incoming) (string, error) {
 			}
 			results[call.ID] = out
 		}
-		history = append(history, a.cfg.LLM.ToolResults(reply.Calls, results)...)
+		history = append(history, ToolResults(reply.Shape, reply.Calls, results)...)
 	}
 
 	return "chale got stuck working on that — too many steps. Try asking for something narrower.", nil

@@ -46,31 +46,117 @@ type Reply struct {
 	// Raw is the provider's own assistant message, kept verbatim so it can be
 	// replayed in the next request without lossy reconstruction.
 	Raw any
+	// Profile names which provider actually answered, after any fallback.
+	Profile Profile
+	// Shape is the wire shape Raw is expressed in.
+	Shape string
 }
 
 // Msg is one entry of conversation history, in provider-native form.
 type Msg struct {
 	Role string // user | assistant | tool
 	Any  any    // the provider-shaped payload
+	// Shape records which wire shape this payload was built for, so a fallback
+	// across shapes can discard turns it cannot replay. Empty means neutral —
+	// a plain user message, which both shapes accept.
+	Shape string
+}
+
+// Profile is one configured model provider. Several can be configured; chale
+// tries them in order, so a provider that is rate-limited or out of credit does
+// not take the bot offline.
+type Profile struct {
+	Name     string // how it is referred to in config and logs
+	Provider string // openai | anthropic — the WIRE SHAPE, not the vendor
+	BaseURL  string
+	APIKey   string
+	Model    string
 }
 
 type LLM struct {
-	Provider  string
-	BaseURL   string
-	APIKey    string
-	Model     string
+	Profiles  []Profile
 	MaxTokens int
 	HTTP      *http.Client
 }
 
-func (l *LLM) Complete(ctx context.Context, system string, history []Msg, tools []LLMTool) (*Reply, error) {
-	if l.Provider == "anthropic" {
-		return l.completeAnthropic(ctx, system, history, tools)
+// Shape returns the wire shape a profile speaks.
+func (p Profile) Shape() string {
+	if p.Provider == "anthropic" {
+		return "anthropic"
 	}
-	return l.completeOpenAI(ctx, system, history, tools)
+	return "openai"
 }
 
-func (l *LLM) post(ctx context.Context, url string, headers map[string]string, body any, out any) error {
+// Complete tries each profile in order and returns the first reply.
+//
+// Any failure moves to the next profile: a rate limit, an exhausted balance, a
+// rejected key, a model that no longer exists. The point is that the bot keeps
+// answering; if every profile fails, the error names what each one said so the
+// cause is still visible.
+func (l *LLM) Complete(ctx context.Context, system string, history []Msg, tools []LLMTool) (*Reply, error) {
+	if len(l.Profiles) == 0 {
+		return nil, fmt.Errorf("no model provider is configured")
+	}
+
+	var failures []string
+	for _, p := range l.Profiles {
+		// History is stored in provider-native shape and the two shapes are
+		// not interchangeable. Replaying OpenAI tool_calls to the Anthropic
+		// endpoint (or the reverse) is silently malformed, so when falling
+		// back across shapes the prior turns are dropped rather than corrupted.
+		usable := history
+		if mixedShape(history, p.Shape()) {
+			usable = lastUserTurn(history)
+			logf("falling back to %q, which speaks a different wire shape — dropping earlier turns", p.Name)
+		}
+
+		var reply *Reply
+		var err error
+		if p.Shape() == "anthropic" {
+			reply, err = l.completeAnthropic(ctx, p, system, usable, tools)
+		} else {
+			reply, err = l.completeOpenAI(ctx, p, system, usable, tools)
+		}
+		if err == nil {
+			reply.Profile = p
+			return reply, nil
+		}
+
+		failures = append(failures, fmt.Sprintf("%s (%s): %v", p.Name, p.Model, err))
+		if len(l.Profiles) > 1 {
+			logf("provider %q failed, trying the next: %v", p.Name, err)
+		}
+		// A cancelled context will not succeed anywhere; stop immediately.
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, fmt.Errorf("every model provider failed:\n  - %s", strings.Join(failures, "\n  - "))
+}
+
+// mixedShape reports whether history contains turns built for a different wire
+// shape than the one about to be used.
+func mixedShape(history []Msg, shape string) bool {
+	for _, m := range history {
+		if m.Shape != "" && m.Shape != shape {
+			return true
+		}
+	}
+	return false
+}
+
+// lastUserTurn keeps only the most recent plain user message, which both shapes
+// accept identically.
+func lastUserTurn(history []Msg) []Msg {
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Role == "user" && history[i].Shape == "" {
+			return []Msg{history[i]}
+		}
+	}
+	return nil
+}
+
+func (l *LLM) post(ctx context.Context, provider, url string, headers map[string]string, body any, out any) error {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -85,7 +171,7 @@ func (l *LLM) post(ctx context.Context, url string, headers map[string]string, b
 	}
 	resp, err := l.HTTP.Do(req)
 	if err != nil {
-		return fmt.Errorf("calling %s: %w", l.Provider, err)
+		return fmt.Errorf("calling %s: %w", provider, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
@@ -93,14 +179,14 @@ func (l *LLM) post(ctx context.Context, url string, headers map[string]string, b
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("%s returned %d: %s", l.Provider, resp.StatusCode, clip(raw, 300))
+		return fmt.Errorf("%s", providerError(resp.StatusCode, raw))
 	}
 	return json.Unmarshal(raw, out)
 }
 
 // --- OpenAI-compatible -----------------------------------------------------
 
-func (l *LLM) completeOpenAI(ctx context.Context, system string, history []Msg, tools []LLMTool) (*Reply, error) {
+func (l *LLM) completeOpenAI(ctx context.Context, p Profile, system string, history []Msg, tools []LLMTool) (*Reply, error) {
 	msgs := make([]any, 0, len(history)+1)
 	if system != "" {
 		msgs = append(msgs, map[string]any{"role": "system", "content": system})
@@ -110,7 +196,7 @@ func (l *LLM) completeOpenAI(ctx context.Context, system string, history []Msg, 
 	}
 
 	body := map[string]any{
-		"model":      l.Model,
+		"model":      p.Model,
 		"messages":   msgs,
 		"max_tokens": l.MaxTokens,
 	}
@@ -143,8 +229,8 @@ func (l *LLM) completeOpenAI(ctx context.Context, system string, history []Msg, 
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	if err := l.post(ctx, l.BaseURL+"/chat/completions",
-		map[string]string{"Authorization": "Bearer " + l.APIKey}, body, &out); err != nil {
+	if err := l.post(ctx, p.Name, p.BaseURL+"/chat/completions",
+		map[string]string{"Authorization": "Bearer " + p.APIKey}, body, &out); err != nil {
 		return nil, err
 	}
 	if len(out.Choices) == 0 {
@@ -179,6 +265,7 @@ func (l *LLM) completeOpenAI(ctx context.Context, system string, history []Msg, 
 		assistant["tool_calls"] = calls
 	}
 	reply.Raw = assistant
+	reply.Shape = "openai"
 	return reply, nil
 }
 
@@ -186,7 +273,7 @@ func (l *LLM) completeOpenAI(ctx context.Context, system string, history []Msg, 
 func OpenAIToolResults(calls []ToolCall, results map[string]string) []Msg {
 	out := make([]Msg, 0, len(calls))
 	for _, c := range calls {
-		out = append(out, Msg{Role: "tool", Any: map[string]any{
+		out = append(out, Msg{Role: "tool", Shape: "openai", Any: map[string]any{
 			"role":         "tool",
 			"tool_call_id": c.ID,
 			"content":      results[c.ID],
@@ -197,14 +284,14 @@ func OpenAIToolResults(calls []ToolCall, results map[string]string) []Msg {
 
 // --- Anthropic -------------------------------------------------------------
 
-func (l *LLM) completeAnthropic(ctx context.Context, system string, history []Msg, tools []LLMTool) (*Reply, error) {
+func (l *LLM) completeAnthropic(ctx context.Context, p Profile, system string, history []Msg, tools []LLMTool) (*Reply, error) {
 	msgs := make([]any, 0, len(history))
 	for _, m := range history {
 		msgs = append(msgs, m.Any)
 	}
 
 	body := map[string]any{
-		"model":      l.Model,
+		"model":      p.Model,
 		"messages":   msgs,
 		"max_tokens": l.MaxTokens,
 	}
@@ -233,8 +320,8 @@ func (l *LLM) completeAnthropic(ctx context.Context, system string, history []Ms
 		} `json:"content"`
 		StopReason string `json:"stop_reason"`
 	}
-	if err := l.post(ctx, l.BaseURL+"/v1/messages", map[string]string{
-		"x-api-key":         l.APIKey,
+	if err := l.post(ctx, p.Name, p.BaseURL+"/v1/messages", map[string]string{
+		"x-api-key":         p.APIKey,
 		"anthropic-version": "2023-06-01",
 	}, body, &out); err != nil {
 		return nil, err
@@ -265,6 +352,7 @@ func (l *LLM) completeAnthropic(ctx context.Context, system string, history []Ms
 	}
 	reply.Text = strings.TrimSpace(reply.Text)
 	reply.Raw = map[string]any{"role": "assistant", "content": content}
+	reply.Shape = "anthropic"
 	return reply, nil
 }
 
@@ -279,15 +367,35 @@ func AnthropicToolResults(calls []ToolCall, results map[string]string) []Msg {
 			"content":     results[c.ID],
 		})
 	}
-	return []Msg{{Role: "user", Any: map[string]any{"role": "user", "content": blocks}}}
+	return []Msg{{Role: "user", Shape: "anthropic", Any: map[string]any{"role": "user", "content": blocks}}}
 }
 
-// ToolResults dispatches to the right shape for the configured provider.
-func (l *LLM) ToolResults(calls []ToolCall, results map[string]string) []Msg {
-	if l.Provider == "anthropic" {
+// ToolResults dispatches to the shape of the profile that produced the calls.
+func ToolResults(shape string, calls []ToolCall, results map[string]string) []Msg {
+	if shape == "anthropic" {
 		return AnthropicToolResults(calls, results)
 	}
 	return OpenAIToolResults(calls, results)
+}
+
+// providerError extracts the provider's own wording, which is far more useful
+// than a status code — "insufficient balance" rather than "HTTP 400".
+func providerError(status int, raw []byte) string {
+	var e struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		Message string `json:"message"`
+	}
+	msg := clip(raw, 200)
+	if json.Unmarshal(raw, &e) == nil {
+		if e.Error.Message != "" {
+			msg = e.Error.Message
+		} else if e.Message != "" {
+			msg = e.Message
+		}
+	}
+	return fmt.Sprintf("HTTP %d: %s", status, msg)
 }
 
 // UserMsg builds a plain user turn in provider-native shape. Both providers

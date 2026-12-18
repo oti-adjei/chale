@@ -417,36 +417,43 @@ func cmdDoctor() error {
 		fmt.Printf("  %s %s\n", mark, label)
 	}
 
+	// Everything is checked even when something earlier fails: a diagnostic
+	// that stops at the first problem hides the other three.
+	var app *application
+	var d *Discord
+
 	token := strings.TrimSpace(os.Getenv("BOT_TOKEN"))
 	if token == "" {
 		report(false, "BOT_TOKEN", "not set; run `chale setup`")
-		return fmt.Errorf("1 problem found")
-	}
-	report(true, "BOT_TOKEN", "set")
-
-	d := newDiscord(token)
-	app, err := fetchApplication(d)
-	if err != nil {
-		report(false, "Discord accepts the token", err.Error())
-		return fmt.Errorf("%d problem(s) found", problems)
-	}
-	botName := app.Bot.Username
-	if botName == "" {
-		botName = app.Name
-	}
-	report(true, "Discord accepts the token", botName)
-
-	for _, i := range intents(app) {
-		if i.Needed == "not used by chale" {
-			continue
+	} else {
+		report(true, "BOT_TOKEN", "set")
+		d = newDiscord(token)
+		var err error
+		if app, err = fetchApplication(d); err != nil {
+			report(false, "Discord accepts the token", err.Error())
+			app = nil
 		}
-		detail := i.Needed
-		if i.On && i.Limited {
-			detail = "on (limited, correct under 100 servers)"
-		} else if i.On {
-			detail = "on"
+	}
+
+	if app != nil {
+		botName := app.Bot.Username
+		if botName == "" {
+			botName = app.Name
 		}
-		report(i.On, i.Name+" intent", detail)
+		report(true, "Discord accepts the token", botName)
+
+		for _, i := range intents(app) {
+			if i.Needed == "not used by chale" {
+				continue
+			}
+			detail := i.Needed
+			if i.On && i.Limited {
+				detail = "on (limited, correct under 100 servers)"
+			} else if i.On {
+				detail = "on"
+			}
+			report(i.On, i.Name+" intent", detail)
+		}
 	}
 
 	// Config that other components depend on.
@@ -461,8 +468,14 @@ func cmdDoctor() error {
 		{"LLM_API_KEY", "needed to talk to chale in Discord", true},
 		{"LLM_MODEL", "needed to talk to chale in Discord", true},
 	}
+	// With named profiles the flat LLM_* variables are unused, so reporting
+	// them as missing is noise that points at the wrong thing.
+	usingProfiles := strings.TrimSpace(os.Getenv("LLM_PROFILES")) != ""
 	fmt.Println()
 	for _, c := range checks {
+		if usingProfiles && strings.HasPrefix(c.key, "LLM_") {
+			continue
+		}
 		set := strings.TrimSpace(os.Getenv(c.key)) != ""
 		switch {
 		case set:
@@ -479,33 +492,41 @@ func cmdDoctor() error {
 	// A configured provider that cannot serve a request is the most common
 	// reason chale is silent in Discord, so check it rather than just checking
 	// the variables are present.
-	if key := strings.TrimSpace(os.Getenv("LLM_API_KEY")); key != "" {
-		model := strings.TrimSpace(os.Getenv("LLM_MODEL"))
-		provider := strings.ToLower(strings.TrimSpace(os.Getenv("LLM_PROVIDER")))
-		if provider == "" {
-			provider = "openai"
-		}
-		base := strings.TrimRight(strings.TrimSpace(os.Getenv("LLM_BASE_URL")), "/")
-		if base == "" {
-			if provider == "anthropic" {
-				base = "https://api.anthropic.com"
-			} else {
-				base = "https://api.openai.com/v1"
+	profiles := configuredProfiles()
+	if len(profiles) > 0 {
+		fmt.Println()
+		working := 0
+		for _, pr := range profiles {
+			label := fmt.Sprintf("provider %s (%s)", pr.Name, pr.Model)
+			switch {
+			case pr.Model == "":
+				report(false, label, "no model set")
+			case pr.Key == "":
+				report(false, label, "no API key set")
+			default:
+				if err := testCompletion(pr.Shape, pr.BaseURL, pr.Key, pr.Model); err != nil {
+					report(false, label, err.Error())
+				} else {
+					report(true, label, "replied to a test message")
+					working++
+				}
 			}
 		}
-		fmt.Println()
-		if model == "" {
-			report(false, "model provider", "LLM_MODEL is not set")
-		} else if err := testCompletion(provider, base, key, model); err != nil {
-			report(false, "model provider ("+model+")", err.Error())
-		} else {
-			report(true, "model provider ("+model+")", "replied to a test message")
+		if len(profiles) > 1 {
+			fmt.Printf("\n  %d of %d providers working; chale tries them in order.\n", working, len(profiles))
+		}
+		// One failing provider out of several is not a problem — that is the
+		// entire point of configuring more than one.
+		if working > 0 {
+			problems = 0
 		}
 	}
 
 	// Does the configured server actually resolve?
-	guilds, err := fetchGuilds(d)
-	if err != nil {
+	if d == nil || app == nil {
+		fmt.Println()
+		fmt.Println("  (skipping the server listing — Discord did not accept the token)")
+	} else if guilds, err := fetchGuilds(d); err != nil {
 		report(false, "listing servers", err.Error())
 	} else {
 		fmt.Println()
@@ -531,4 +552,56 @@ func cmdDoctor() error {
 		return nil
 	}
 	return fmt.Errorf("%d problem(s) found", problems)
+}
+
+// configuredProfile mirrors chale-watch's provider configuration for reporting.
+type configuredProfile struct {
+	Name    string
+	Shape   string
+	BaseURL string
+	Key     string
+	Model   string
+}
+
+// configuredProfiles reads the ordered provider list the same way chale-watch
+// does, so doctor reports on exactly what the bot will use.
+func configuredProfiles() []configuredProfile {
+	var names []string
+	for _, n := range strings.Split(os.Getenv("LLM_PROFILES"), ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			names = append(names, n)
+		}
+	}
+
+	read := func(name, prefix string) configuredProfile {
+		get := func(sfx string) string { return strings.TrimSpace(os.Getenv(prefix + "_" + sfx)) }
+		shape := strings.ToLower(get("PROVIDER"))
+		if shape == "" {
+			shape = "openai"
+		}
+		base := strings.TrimRight(get("BASE_URL"), "/")
+		if base == "" {
+			if shape == "anthropic" {
+				base = "https://api.anthropic.com"
+			} else {
+				base = "https://api.openai.com/v1"
+			}
+		}
+		return configuredProfile{Name: name, Shape: shape, BaseURL: base,
+			Key: get("API_KEY"), Model: get("MODEL")}
+	}
+
+	if len(names) == 0 {
+		p := read("default", "LLM")
+		if p.Key == "" && p.Model == "" {
+			return nil
+		}
+		return []configuredProfile{p}
+	}
+
+	out := make([]configuredProfile, 0, len(names))
+	for _, n := range names {
+		out = append(out, read(n, "LLM_"+strings.ToUpper(strings.ReplaceAll(n, "-", "_"))))
+	}
+	return out
 }

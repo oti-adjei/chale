@@ -71,8 +71,8 @@ func TestNonOwnerToolCallsAreRefused(t *testing.T) {
 	defer srv.Close()
 
 	cfg := testCfg(t, "owner-1")
-	cfg.LLM = &LLM{Provider: "openai", BaseURL: srv.URL, APIKey: "k",
-		Model: "m", MaxTokens: 100, HTTP: srv.Client()}
+	cfg.LLM = &LLM{Profiles: []Profile{{Name: "test", Provider: "openai",
+		BaseURL: srv.URL, APIKey: "k", Model: "m"}}, MaxTokens: 100, HTTP: srv.Client()}
 
 	// A client whose CallTool would panic if ever reached: nothing should call it.
 	mcp := &MCPClient{Tools: []MCPTool{{Name: "delete_channel", InputSchema: map[string]any{}}}}
@@ -125,8 +125,7 @@ func TestToolResultShapes(t *testing.T) {
 	results := map[string]string{"a": "first", "b": "second"}
 
 	t.Run("openai: one message per result", func(t *testing.T) {
-		l := &LLM{Provider: "openai"}
-		msgs := l.ToolResults(calls, results)
+		msgs := ToolResults("openai", calls, results)
 		if len(msgs) != 2 {
 			t.Fatalf("expected 2 messages, got %d", len(msgs))
 		}
@@ -137,8 +136,7 @@ func TestToolResultShapes(t *testing.T) {
 	})
 
 	t.Run("anthropic: all results in one user message", func(t *testing.T) {
-		l := &LLM{Provider: "anthropic"}
-		msgs := l.ToolResults(calls, results)
+		msgs := ToolResults("anthropic", calls, results)
 		if len(msgs) != 1 {
 			t.Fatalf("expected exactly 1 message, got %d", len(msgs))
 		}
@@ -168,7 +166,8 @@ func TestToolArgsPreserveSnowflakes(t *testing.T) {
 			  "function":{"name":"read_messages","arguments":"{\"channel_id\":` + id + `}"}}]}}]}`))
 		}))
 		defer srv.Close()
-		l := &LLM{Provider: "openai", BaseURL: srv.URL, APIKey: "k", Model: "m", MaxTokens: 10, HTTP: srv.Client()}
+		l := &LLM{Profiles: []Profile{{Name: "t", Provider: "openai", BaseURL: srv.URL,
+			APIKey: "k", Model: "m"}}, MaxTokens: 10, HTTP: srv.Client()}
 
 		reply, err := l.Complete(context.Background(), "", []Msg{UserMsg("hi")}, nil)
 		if err != nil {
@@ -188,7 +187,8 @@ func TestToolArgsPreserveSnowflakes(t *testing.T) {
 			  "input":{"channel_id":` + id + `}}],"stop_reason":"tool_use"}`))
 		}))
 		defer srv.Close()
-		l := &LLM{Provider: "anthropic", BaseURL: srv.URL, APIKey: "k", Model: "m", MaxTokens: 10, HTTP: srv.Client()}
+		l := &LLM{Profiles: []Profile{{Name: "t", Provider: "anthropic", BaseURL: srv.URL,
+			APIKey: "k", Model: "m"}}, MaxTokens: 10, HTTP: srv.Client()}
 
 		reply, err := l.Complete(context.Background(), "", []Msg{UserMsg("hi")}, nil)
 		if err != nil {
@@ -289,4 +289,172 @@ func TestConfigRequiresOwners(t *testing.T) {
 	if cfg.DMPolicy != "owners-only" {
 		t.Errorf("default DM policy = %q, want owners-only", cfg.DMPolicy)
 	}
+}
+
+// The point of multiple profiles: one provider failing must not silence the
+// bot. This is the exact situation that prompted the feature — a provider with
+// an exhausted balance.
+func TestFallbackToNextProvider(t *testing.T) {
+	var brokenHits, goodHits int
+
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		brokenHits++
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte(`{"error":{"message":"Insufficient balance or no resource package."}}`))
+	}))
+	defer broken.Close()
+
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		goodHits++
+		w.Write([]byte(`{"choices":[{"message":{"content":"chale dey here"}}]}`))
+	}))
+	defer good.Close()
+
+	l := &LLM{MaxTokens: 50, HTTP: good.Client(), Profiles: []Profile{
+		{Name: "broke", Provider: "openai", BaseURL: broken.URL, APIKey: "k", Model: "m1"},
+		{Name: "works", Provider: "openai", BaseURL: good.URL, APIKey: "k", Model: "m2"},
+	}}
+
+	reply, err := l.Complete(context.Background(), "", []Msg{UserMsg("how far?")}, nil)
+	if err != nil {
+		t.Fatalf("expected the second provider to answer: %v", err)
+	}
+	if reply.Text != "chale dey here" {
+		t.Errorf("got %q", reply.Text)
+	}
+	if reply.Profile.Name != "works" {
+		t.Errorf("reply should name the provider that answered, got %q", reply.Profile.Name)
+	}
+	if brokenHits != 1 || goodHits != 1 {
+		t.Errorf("expected one attempt each, got broken=%d good=%d", brokenHits, goodHits)
+	}
+}
+
+// When every provider fails the user needs to see why each one did, not just
+// the last error.
+func TestAllProvidersFailingReportsEach(t *testing.T) {
+	a := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(429)
+		w.Write([]byte(`{"error":{"message":"rate limit reached"}}`))
+	}))
+	defer a.Close()
+	b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(401)
+		w.Write([]byte(`{"error":{"message":"invalid api key"}}`))
+	}))
+	defer b.Close()
+
+	l := &LLM{MaxTokens: 10, HTTP: a.Client(), Profiles: []Profile{
+		{Name: "first", Provider: "openai", BaseURL: a.URL, APIKey: "k", Model: "m1"},
+		{Name: "second", Provider: "openai", BaseURL: b.URL, APIKey: "k", Model: "m2"},
+	}}
+
+	_, err := l.Complete(context.Background(), "", []Msg{UserMsg("hi")}, nil)
+	if err == nil {
+		t.Fatal("expected an error when every provider fails")
+	}
+	for _, want := range []string{"first", "second", "rate limit reached", "invalid api key"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error should mention %q; got: %v", want, err)
+		}
+	}
+}
+
+// History is stored in provider-native shape and the two shapes are not
+// interchangeable. Falling back across shapes must drop the turns it cannot
+// replay rather than send malformed history.
+func TestShapeChangeDropsIncompatibleHistory(t *testing.T) {
+	var received map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		json.Unmarshal(raw, &received)
+		w.Write([]byte(`{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`))
+	}))
+	defer srv.Close()
+
+	// History contains an OpenAI-shaped assistant turn with tool_calls.
+	history := []Msg{
+		UserMsg("earlier question"),
+		{Role: "assistant", Shape: "openai", Any: map[string]any{
+			"role": "assistant", "tool_calls": []any{map[string]any{"id": "c1"}}}},
+		{Role: "tool", Shape: "openai", Any: map[string]any{
+			"role": "tool", "tool_call_id": "c1", "content": "result"}},
+		UserMsg("latest question"),
+	}
+
+	l := &LLM{MaxTokens: 10, HTTP: srv.Client(), Profiles: []Profile{
+		{Name: "claude", Provider: "anthropic", BaseURL: srv.URL, APIKey: "k", Model: "m"},
+	}}
+	if _, err := l.Complete(context.Background(), "", history, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	msgs, _ := received["messages"].([]any)
+	if len(msgs) != 1 {
+		t.Fatalf("expected only the latest user turn to survive, got %d messages: %v", len(msgs), msgs)
+	}
+	m0, _ := msgs[0].(map[string]any)
+	if m0["content"] != "latest question" {
+		t.Errorf("wrong turn kept: %v", m0)
+	}
+}
+
+func TestProfileShape(t *testing.T) {
+	for _, c := range []struct{ provider, want string }{
+		{"anthropic", "anthropic"}, {"openai", "openai"}, {"", "openai"},
+	} {
+		if got := (Profile{Provider: c.provider}).Shape(); got != c.want {
+			t.Errorf("Profile{%q}.Shape() = %q, want %q", c.provider, got, c.want)
+		}
+	}
+}
+
+// Named profiles must load in order; an unset LLM_PROFILES must still accept
+// the single flat configuration so existing setups keep working.
+func TestLoadProfiles(t *testing.T) {
+	t.Run("named profiles load in order", func(t *testing.T) {
+		t.Setenv("LLM_PROFILES", "groq, zai")
+		t.Setenv("LLM_GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+		t.Setenv("LLM_GROQ_API_KEY", "k1")
+		t.Setenv("LLM_GROQ_MODEL", "m1")
+		t.Setenv("LLM_ZAI_PROVIDER", "openai")
+		t.Setenv("LLM_ZAI_BASE_URL", "https://api.z.ai/api/paas/v4")
+		t.Setenv("LLM_ZAI_API_KEY", "k2")
+		t.Setenv("LLM_ZAI_MODEL", "m2")
+
+		ps, err := loadProfiles()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ps) != 2 || ps[0].Name != "groq" || ps[1].Name != "zai" {
+			t.Fatalf("got %+v", ps)
+		}
+		if ps[0].Model != "m1" || ps[1].Model != "m2" {
+			t.Errorf("models not matched to profiles: %+v", ps)
+		}
+	})
+
+	t.Run("flat config still works", func(t *testing.T) {
+		t.Setenv("LLM_PROFILES", "")
+		t.Setenv("LLM_API_KEY", "k")
+		t.Setenv("LLM_MODEL", "m")
+		t.Setenv("LLM_BASE_URL", "")
+		ps, err := loadProfiles()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ps) != 1 || ps[0].BaseURL != "https://api.openai.com/v1" {
+			t.Fatalf("got %+v", ps)
+		}
+	})
+
+	t.Run("a profile missing its key is named in the error", func(t *testing.T) {
+		t.Setenv("LLM_PROFILES", "groq")
+		t.Setenv("LLM_GROQ_API_KEY", "")
+		t.Setenv("LLM_GROQ_MODEL", "m")
+		_, err := loadProfiles()
+		if err == nil || !strings.Contains(err.Error(), "groq") {
+			t.Errorf("expected the profile name in the error, got %v", err)
+		}
+	})
 }

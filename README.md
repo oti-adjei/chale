@@ -412,11 +412,42 @@ DISCORD_APP_ID=... BOT_TOKEN=... ./bot/register-commands.sh
 
 ### Choosing a model provider
 
-chale is not tied to one vendor. `LLM_PROVIDER=openai` speaks the
-`/chat/completions` shape used by OpenAI, z.ai, Groq, OpenRouter, DeepSeek,
-Together, Mistral and local servers (Ollama, llama.cpp, LM Studio, vLLM) —
-switching between them is a base URL, a key and a model name.
-`LLM_PROVIDER=anthropic` uses the official Anthropic SDK.
+chale is not tied to one vendor. `openai` means the `/chat/completions` *wire
+shape*, not the company: OpenAI, z.ai, Groq, OpenRouter, DeepSeek, Together,
+Mistral and local servers (Ollama, llama.cpp, LM Studio, vLLM) all speak it.
+`anthropic` is the other shape.
+
+### More than one provider
+
+`chale-watch` can be given several providers and tries them in order, so one
+being rate-limited or out of credit does not take the bot offline:
+
+```sh
+LLM_PROFILES=groq,zai
+
+LLM_GROQ_BASE_URL=https://api.groq.com/openai/v1
+LLM_GROQ_API_KEY=...
+LLM_GROQ_MODEL=...
+
+LLM_ZAI_BASE_URL=https://api.z.ai/api/paas/v4
+LLM_ZAI_API_KEY=...
+LLM_ZAI_MODEL=...
+```
+
+Per profile, `LLM_<NAME>_PROVIDER` selects the wire shape (`openai` by default,
+or `anthropic`). Leave `LLM_PROFILES` unset and the flat `LLM_*` variables are
+used as a single provider, so existing configuration keeps working.
+
+Any failure moves to the next provider — a rate limit, an exhausted balance, a
+rejected key, a model that no longer exists. If every one fails, the error names
+what each said. `chale doctor` sends a real test message to each and reports
+them individually.
+
+One caveat worth knowing: conversation history is stored in the wire shape that
+produced it, and the two shapes are not interchangeable. Falling back *across*
+shapes mid-conversation drops the earlier turns rather than sending malformed
+history — the reply is still correct, it just loses context. Fallbacks within
+the same shape keep everything.
 
 > A ChatGPT Plus/Pro or Claude Pro subscription does **not** include API access.
 > Those are separate products; you need an API key.
