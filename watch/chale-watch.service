@@ -1,0 +1,44 @@
+# systemd unit for chale-watch.
+#
+#   sudo cp chale-watch.service /etc/systemd/system/
+#   sudo install -m 0600 -o chale -g chale .env /etc/chale/chale-watch.env
+#   sudo systemctl enable --now chale-watch
+#   journalctl -u chale-watch -f
+#
+# Create the user first:  sudo useradd --system --no-create-home chale
+[Unit]
+Description=chale — Discord gateway bot
+Documentation=https://github.com/oti-adjei/chale
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=chale
+Group=chale
+
+# Secrets live here, not in this unit file. Mode 0600, owned by the chale user.
+EnvironmentFile=/etc/chale/chale-watch.env
+Environment=CHALE_BIN=/usr/local/bin/chale
+ExecStart=/usr/local/bin/chale-watch
+
+# The gateway drops connections routinely; always come back.
+Restart=always
+RestartSec=5s
+
+# chale needs outbound HTTPS and nothing else from this machine.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

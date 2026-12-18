@@ -5,6 +5,7 @@
 # build output
 /chale
 /dist/
+/watch/chale-watch
 
 # vercel
 .vercel/

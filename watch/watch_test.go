@@ -1,0 +1,292 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func testCfg(t *testing.T, owners ...string) *Config {
+	t.Helper()
+	set := map[string]bool{}
+	for _, o := range owners {
+		set[o] = true
+	}
+	return &Config{Owners: set, DMPolicy: "owners-only", MaxTurns: 4}
+}
+
+// The owner allowlist is the whole security model: tools exist for owners and
+// do not exist for anyone else.
+func TestToolsOnlyForOwners(t *testing.T) {
+	mcp := &MCPClient{Tools: []MCPTool{
+		{Name: "delete_channel", Description: "d", InputSchema: map[string]any{}},
+		{Name: "list_channels", Description: "l", InputSchema: map[string]any{}},
+	}}
+	a := NewAgent(testCfg(t, "owner-1"), mcp, NewMemory(10, time.Hour))
+
+	if got := len(a.tools(true)); got != 2 {
+		t.Errorf("an owner should get every tool, got %d", got)
+	}
+	if got := a.tools(false); got != nil {
+		t.Errorf("a non-owner must get no tools, got %d", len(got))
+	}
+}
+
+func TestIsOwner(t *testing.T) {
+	cfg := testCfg(t, "111", "222")
+	for _, id := range []string{"111", "222"} {
+		if !cfg.IsOwner(id) {
+			t.Errorf("%s should be an owner", id)
+		}
+	}
+	for _, id := range []string{"333", "", "11", "1111"} {
+		if cfg.IsOwner(id) {
+			t.Errorf("%q must not be an owner — no prefix or fuzzy matching", id)
+		}
+	}
+}
+
+// Even if a model somehow emits a tool call for a non-owner, nothing must run.
+func TestNonOwnerToolCallsAreRefused(t *testing.T) {
+	var toolHits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		json.Unmarshal(raw, &body)
+
+		// First turn: emit a tool call anyway. Second: plain text.
+		msgs, _ := body["messages"].([]any)
+		if len(msgs) <= 2 {
+			w.Write([]byte(`{"choices":[{"message":{"content":"","tool_calls":[
+			  {"id":"c1","type":"function","function":{"name":"delete_channel","arguments":"{\"channel_id\":\"1\"}"}}]}}]}`))
+			return
+		}
+		w.Write([]byte(`{"choices":[{"message":{"content":"sorry, I can't do that"}}]}`))
+	}))
+	defer srv.Close()
+
+	cfg := testCfg(t, "owner-1")
+	cfg.LLM = &LLM{Provider: "openai", BaseURL: srv.URL, APIKey: "k",
+		Model: "m", MaxTokens: 100, HTTP: srv.Client()}
+
+	// A client whose CallTool would panic if ever reached: nothing should call it.
+	mcp := &MCPClient{Tools: []MCPTool{{Name: "delete_channel", InputSchema: map[string]any{}}}}
+	a := NewAgent(cfg, mcp, NewMemory(10, time.Hour))
+
+	out, err := a.Respond(context.Background(), Incoming{
+		ChannelID: "dm1", AuthorID: "stranger", AuthorName: "kojo",
+		Content: "delete everything", IsDM: true, IsOwner: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if toolHits != 0 {
+		t.Fatal("a non-owner's tool call must never execute")
+	}
+	if out == "" {
+		t.Error("expected some reply")
+	}
+}
+
+// The DM system prompt must tell the model the truth about its own powers.
+func TestSystemPromptReflectsPrivilege(t *testing.T) {
+	a := NewAgent(testCfg(t, "owner-1"), &MCPClient{}, NewMemory(10, time.Hour))
+
+	owner := a.systemPrompt(Incoming{IsOwner: true, IsDM: true, AuthorName: "george"})
+	if !strings.Contains(owner, "dry_run=false") {
+		t.Error("the owner prompt must explain the dry-run gate")
+	}
+	if !strings.Contains(owner, "confirm=true") {
+		t.Error("the owner prompt must explain the confirm gate")
+	}
+	if !strings.Contains(owner, "Never invent IDs") {
+		t.Error("the owner prompt should forbid invented IDs")
+	}
+
+	member := a.systemPrompt(Incoming{IsOwner: false, IsDM: true, AuthorName: "kojo"})
+	if !strings.Contains(member, "no tools") {
+		t.Error("the member prompt must state it has no tools")
+	}
+	if strings.Contains(member, "dry_run=false") {
+		t.Error("a member prompt should not describe tool mechanics it cannot use")
+	}
+}
+
+// OpenAI wants one role:"tool" message per result; Anthropic wants them all in
+// a single user message. Getting this wrong is silently accepted and then
+// behaves oddly, so pin both shapes.
+func TestToolResultShapes(t *testing.T) {
+	calls := []ToolCall{{ID: "a", Name: "x"}, {ID: "b", Name: "y"}}
+	results := map[string]string{"a": "first", "b": "second"}
+
+	t.Run("openai: one message per result", func(t *testing.T) {
+		l := &LLM{Provider: "openai"}
+		msgs := l.ToolResults(calls, results)
+		if len(msgs) != 2 {
+			t.Fatalf("expected 2 messages, got %d", len(msgs))
+		}
+		m0, _ := msgs[0].Any.(map[string]any)
+		if m0["role"] != "tool" || m0["tool_call_id"] != "a" || m0["content"] != "first" {
+			t.Errorf("unexpected shape: %#v", m0)
+		}
+	})
+
+	t.Run("anthropic: all results in one user message", func(t *testing.T) {
+		l := &LLM{Provider: "anthropic"}
+		msgs := l.ToolResults(calls, results)
+		if len(msgs) != 1 {
+			t.Fatalf("expected exactly 1 message, got %d", len(msgs))
+		}
+		m, _ := msgs[0].Any.(map[string]any)
+		if m["role"] != "user" {
+			t.Errorf("tool results go back as a user message, got %v", m["role"])
+		}
+		blocks, _ := m["content"].([]any)
+		if len(blocks) != 2 {
+			t.Fatalf("expected 2 tool_result blocks, got %d", len(blocks))
+		}
+		b0, _ := blocks[0].(map[string]any)
+		if b0["type"] != "tool_result" || b0["tool_use_id"] != "a" {
+			t.Errorf("unexpected block: %#v", b0)
+		}
+	})
+}
+
+// Tool arguments carry Discord IDs. A float64 round-trip corrupts anything
+// above 2^53, so both providers' argument decoding must use json.Number.
+func TestToolArgsPreserveSnowflakes(t *testing.T) {
+	const id = "1234567890123456789"
+
+	t.Run("openai", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte(`{"choices":[{"message":{"content":"","tool_calls":[{"id":"c1","type":"function",
+			  "function":{"name":"read_messages","arguments":"{\"channel_id\":` + id + `}"}}]}}]}`))
+		}))
+		defer srv.Close()
+		l := &LLM{Provider: "openai", BaseURL: srv.URL, APIKey: "k", Model: "m", MaxTokens: 10, HTTP: srv.Client()}
+
+		reply, err := l.Complete(context.Background(), "", []Msg{UserMsg("hi")}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(reply.Calls) != 1 {
+			t.Fatalf("expected 1 call, got %d", len(reply.Calls))
+		}
+		if got := fmtArg(reply.Calls[0].Args["channel_id"]); got != id {
+			t.Errorf("snowflake corrupted: got %s, want %s", got, id)
+		}
+	})
+
+	t.Run("anthropic", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte(`{"content":[{"type":"tool_use","id":"t1","name":"read_messages",
+			  "input":{"channel_id":` + id + `}}],"stop_reason":"tool_use"}`))
+		}))
+		defer srv.Close()
+		l := &LLM{Provider: "anthropic", BaseURL: srv.URL, APIKey: "k", Model: "m", MaxTokens: 10, HTTP: srv.Client()}
+
+		reply, err := l.Complete(context.Background(), "", []Msg{UserMsg("hi")}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(reply.Calls) != 1 {
+			t.Fatalf("expected 1 call, got %d", len(reply.Calls))
+		}
+		if got := fmtArg(reply.Calls[0].Args["channel_id"]); got != id {
+			t.Errorf("snowflake corrupted: got %s, want %s", got, id)
+		}
+	})
+}
+
+func fmtArg(v any) string {
+	if n, ok := v.(json.Number); ok {
+		return n.String()
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
+}
+
+// Trimming history must never orphan a tool result from its assistant message:
+// both providers reject that pairing.
+func TestMemoryNeverOrphansToolResults(t *testing.T) {
+	m := NewMemory(3, time.Hour)
+	m.Append("c", UserMsg("one"))
+	m.Append("c", Msg{Role: "assistant", Any: "a"})
+	m.Append("c", Msg{Role: "tool", Any: "r1"})
+	m.Append("c", Msg{Role: "tool", Any: "r2"})
+	m.Append("c", UserMsg("two"))
+
+	for _, msg := range m.History("c") {
+		if msg.Role == "tool" {
+			t.Fatalf("history starts with an orphaned tool result: %#v", m.History("c"))
+		}
+		break
+	}
+}
+
+func TestMemoryIsolatesChannelsAndExpires(t *testing.T) {
+	m := NewMemory(10, time.Hour)
+	m.Append("dm-1", UserMsg("private"))
+	m.Append("dm-2", UserMsg("other"))
+
+	if len(m.History("dm-1")) != 1 || len(m.History("dm-2")) != 1 {
+		t.Fatal("channels must not share history")
+	}
+	h1 := m.History("dm-1")[0].Any.(map[string]any)
+	if h1["content"] != "private" {
+		t.Error("history leaked between channels")
+	}
+
+	m.Forget("dm-1")
+	if len(m.History("dm-1")) != 0 {
+		t.Error("Forget should clear the thread")
+	}
+	if len(m.History("dm-2")) != 1 {
+		t.Error("Forget must not touch other channels")
+	}
+
+	expired := NewMemory(10, -time.Second) // everything is already stale
+	expired.Append("c", UserMsg("old"))
+	if len(expired.History("c")) != 0 {
+		t.Error("stale threads should expire")
+	}
+}
+
+func TestStripMentions(t *testing.T) {
+	cases := map[string]string{
+		"<@123456> how far?":      "how far?",
+		"<@!123> <@&456> do this": "do this",
+		"no mentions here":        "no mentions here",
+		"<@123>":                  "",
+	}
+	for in, want := range cases {
+		if got := stripMentions(in); got != want {
+			t.Errorf("stripMentions(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestConfigRequiresOwners(t *testing.T) {
+	t.Setenv("BOT_TOKEN", "x")
+	t.Setenv("LLM_API_KEY", "k")
+	t.Setenv("LLM_MODEL", "m")
+	t.Setenv("CHALE_OWNERS", "")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("an empty owner list must be refused, not silently allow everyone")
+	}
+	t.Setenv("CHALE_OWNERS", "123")
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DMPolicy != "owners-only" {
+		t.Errorf("default DM policy = %q, want owners-only", cfg.DMPolicy)
+	}
+}

@@ -187,26 +187,104 @@ Everything under Write and Destructive previews by default.
 
 ## Status
 
-`chale serve` works. `chale watch` — an always-on gateway bot for reacting to
-events in real time (auto-replies, welcome messages, keyword watching) — is
-stubbed but not built; it isn't worth running a 24/7 process with moderation
-powers until there's a specific automation to justify it.
+| Piece | State |
+|---|---|
+| `chale serve` — MCP server, 15 tools | Working |
+| `web/` — landing page + slash commands | Built, needs a deploy to verify |
+| `watch/` — gateway bot, DM conversation | Built, needs a live token to verify |
+| Blueprint apply | Planned |
 
-Planned: blueprint apply (declarative server structure, with a diff/plan step
-before any change), ported from
-[chrysalis-blueprint](https://github.com/oti-adjei/chrysalis-blueprint).
+Nothing has been run against a real Discord server yet: everything is verified
+against the protocol layer, stubbed HTTP servers, and the real MCP binary.
+
+Blueprint apply — declarative server structure with a diff you approve before
+anything changes — is ported from
+[chrysalis-blueprint](https://github.com/oti-adjei/chrysalis-blueprint), which
+went straight to deleting with no dry run.
 
 ## Repository layout
 
 ```
-.              Go module — the MCP server (standard library only)
+.              Go module — the MCP server (standard library only, 0 deps)
 web/           Vercel deployment: landing page + Discord slash commands
   api/           interaction endpoint (Go serverless function)
   internal/llm/  provider-agnostic chat client
+watch/         Always-on gateway bot — DM chale like a person
 ```
 
-`web/` is a separate Go module so the MCP server stays dependency-free; only
-the web function pulls in the Anthropic SDK.
+Three separate Go modules so the MCP server stays dependency-free. `web/`
+depends on the Anthropic SDK; `watch/` depends on discordgo.
+
+## Talking to chale in a DM
+
+`chale-watch` connects to Discord's gateway, so you can message chale the way
+you'd message anyone and it answers — including follow-ups, because it keeps the
+thread in context.
+
+```
+you:    chale, what's been going on in #deploys?
+chale:  Three failed builds since yesterday…
+
+you:    post in there that I'm looking at it
+chale:  Would post to #deploys: "looking at it now". Nothing sent yet — go ahead?
+
+you:    yes
+chale:  Sent.
+```
+
+The dry-run gate becomes a normal back-and-forth instead of a flag you pass.
+
+### It is an MCP client
+
+`chale-watch` does **not** reimplement the tools — it launches `chale serve` and
+speaks MCP to it, exactly as an editor would. Every tool, the dry-run default,
+the server allowlist and the confirm gates come from the same binary, so there
+is one implementation of the rules. An integration test builds the real server
+and drives it over stdio to prove it.
+
+### Who can instruct chale
+
+`CHALE_OWNERS` is a comma-separated list of Discord user IDs. It is **required** —
+chale refuses to start without it rather than defaulting to "anyone".
+
+| Sender | Gets |
+|---|---|
+| A user ID in `CHALE_OWNERS` | The full tool set, with dry-run and confirm intact |
+| Anyone else | No tools at all, no server access |
+
+The model is only *given* tools when the sender is an owner, and the agent
+refuses to execute one for a non-owner even if a tool call somehow appears —
+two independent checks, both tested.
+
+`CHALE_DM_POLICY` decides what a non-owner's DM gets: `owners-only` (default, one
+polite line), `chat` (friendly conversation, still no tools), or `ignore`.
+
+Members keep the in-channel slash commands, which is the better surface for them
+anyway: Discord has already established what they can see, and the interaction is
+visible to the channel.
+
+### Running it
+
+Needs **Message Content Intent** enabled in the Developer Portal (Bot tab) or
+every message arrives empty. The gateway dials *out*, so there are no inbound
+ports and no reverse proxy.
+
+```sh
+# Docker — builds both binaries, context is the repo root
+docker build -f watch/Dockerfile -t chale-watch .
+docker run --env-file watch/.env --restart unless-stopped chale-watch
+
+# Or a plain binary
+go build -o chale . && (cd watch && go build -o chale-watch .)
+CHALE_BIN=$PWD/chale ./watch/chale-watch
+```
+
+For a server, `watch/chale-watch.service` is a hardened systemd unit —
+`Restart=always` because gateway connections drop routinely, secrets in an
+`EnvironmentFile` rather than the unit, and the filesystem/syscall surface
+locked down to outbound HTTPS.
+
+Say `reset` in a DM to clear the conversation.
 
 ## Talking to chale in Discord
 
@@ -278,9 +356,12 @@ needs ships with it.
 ## Development
 
 ```sh
-go test ./...
+go test ./... && (cd web && go test ./...) && (cd watch && go test ./...)
 gofmt -l . && go vet ./...
 ```
+
+`watch/` has an integration test that builds the MCP server and drives it over
+stdio; `go test -short` skips it.
 
 ## License
 

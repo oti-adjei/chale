@@ -1,0 +1,128 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+// Agent turns a Discord message into a reply, calling chale's MCP tools as
+// needed.
+type Agent struct {
+	cfg *Config
+	mcp *MCPClient
+	mem *Memory
+}
+
+func NewAgent(cfg *Config, mcp *MCPClient, mem *Memory) *Agent {
+	return &Agent{cfg: cfg, mcp: mcp, mem: mem}
+}
+
+// tools exposes chale's MCP tools to the model. Only owners get them; for
+// anyone else the model runs with no tools at all, so there is no path from an
+// untrusted message to a tool call.
+func (a *Agent) tools(isOwner bool) []LLMTool {
+	if !isOwner {
+		return nil
+	}
+	out := make([]LLMTool, 0, len(a.mcp.Tools))
+	for _, t := range a.mcp.Tools {
+		out = append(out, LLMTool{Name: t.Name, Description: t.Description, Schema: t.InputSchema})
+	}
+	return out
+}
+
+// Respond handles one incoming message and returns what chale should say.
+func (a *Agent) Respond(ctx context.Context, in Incoming) (string, error) {
+	history := append(a.mem.History(in.ChannelID), UserMsg(in.Content))
+
+	system := a.systemPrompt(in)
+	tools := a.tools(in.IsOwner)
+
+	// The loop: ask, run any tools, feed results back, repeat until the model
+	// answers in plain text or we hit the turn cap.
+	for turn := 0; turn < a.cfg.MaxTurns; turn++ {
+		reply, err := a.cfg.LLM.Complete(ctx, system, history, tools)
+		if err != nil {
+			return "", err
+		}
+
+		if len(reply.Calls) == 0 {
+			a.mem.Append(in.ChannelID, UserMsg(in.Content))
+			a.mem.Append(in.ChannelID, Msg{Role: "assistant", Any: reply.Raw})
+			if reply.Text == "" {
+				return "chale had nothing to say.", nil
+			}
+			return reply.Text, nil
+		}
+
+		history = append(history, Msg{Role: "assistant", Any: reply.Raw})
+
+		results := make(map[string]string, len(reply.Calls))
+		for _, call := range reply.Calls {
+			// Belt and braces: the model is only given tools when the sender is
+			// an owner, but never execute one for a non-owner even if a tool
+			// call somehow appears.
+			if !in.IsOwner {
+				results[call.ID] = "refused: you are not permitted to use tools."
+				continue
+			}
+			logf("tool %s(%s) for %s", call.Name, summarizeArgs(call.Args), in.AuthorName)
+			out, err := a.mcp.CallTool(call.Name, call.Args)
+			if err != nil {
+				out = "tool failed: " + err.Error()
+			}
+			if out == "" {
+				out = "(the tool returned nothing)"
+			}
+			results[call.ID] = out
+		}
+		history = append(history, a.cfg.LLM.ToolResults(reply.Calls, results)...)
+	}
+
+	return "chale got stuck working on that — too many steps. Try asking for something narrower.", nil
+}
+
+func (a *Agent) systemPrompt(in Incoming) string {
+	var b strings.Builder
+	b.WriteString("You are chale — Ghanaian Pidgin for \"friend\" or \"mate\". ")
+	b.WriteString("You talk like a regular person in a Discord chat: warm, direct, no corporate filler. ")
+	b.WriteString("Keep replies short enough to read on a phone. Use Discord markdown when it helps. ")
+	b.WriteString("If you don't know something, say so plainly.\n\n")
+
+	if in.IsOwner {
+		b.WriteString("You are talking to " + in.AuthorName + ", who runs this setup and can instruct you.\n\n")
+		b.WriteString("You have tools for acting in their Discord servers. Important rules:\n")
+		b.WriteString("- Tools that change anything preview by default. A preview reports what WOULD happen and changes nothing.\n")
+		b.WriteString("- Show them the preview and ask before applying it. Only pass dry_run=false once they have agreed to that specific action in this conversation.\n")
+		b.WriteString("- Destructive tools also need confirm=true. Never set it unless they explicitly asked for that exact thing.\n")
+		b.WriteString("- Never invent IDs. Look them up with the list tools first.\n")
+		b.WriteString("- If a tool refuses, tell them what it said rather than trying to work around it.\n")
+	} else {
+		b.WriteString("You are talking to " + in.AuthorName + ", an ordinary member. ")
+		b.WriteString("You have no tools and no access to any server's contents from here. ")
+		b.WriteString("If they ask you to do something in a server, explain that you only take instructions from the owner, ")
+		b.WriteString("and that in-channel slash commands are available to everyone.\n")
+	}
+
+	if in.IsDM {
+		b.WriteString("\nThis is a direct message.")
+	} else {
+		b.WriteString("\nYou were mentioned in a server channel. Other people can read this.")
+	}
+	return b.String()
+}
+
+// summarizeArgs renders tool arguments for the log without dumping a wall of
+// JSON or echoing message bodies.
+func summarizeArgs(args map[string]any) string {
+	parts := make([]string, 0, len(args))
+	for k, v := range args {
+		s := fmt.Sprint(v)
+		if len(s) > 40 {
+			s = s[:40] + "…"
+		}
+		parts = append(parts, k+"="+s)
+	}
+	return strings.Join(parts, " ")
+}
