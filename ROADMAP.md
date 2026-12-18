@@ -29,17 +29,13 @@ channels into categories that were never created** — a real failure mode of th
 original tool, and non-destructive, since moving a channel loses nothing.
 
 Needs a `move_channel` tool (set `parent_id`), which does not exist yet.
+`move_role` landed in v0.1.1 and is the same shape.
 
-## Bot invite URLs
+## ~~Bot invite URLs~~ — done in v0.1.1
 
-chale cannot add another bot to a server — **no bot can.** Discord requires a
-human with Manage Server to authorize the app through the OAuth2 browser flow;
-there is no API for it, and `PUT /guilds/{id}/members/{id}` needs a *user*
-access token and does not work for bots.
-
-What is useful: a tool that builds the correct invite URL for a given
-application ID and permission set, and prepares the server around it — create
-the bot's role, position it, set up its channels. The click stays yours.
+`bot_invite_url` builds the link for any application ID with named permissions;
+`move_role` positions a role in the hierarchy. chale still cannot *add* a bot —
+no bot can — but it can now produce the link and prepare the server around it.
 
 ## Verify chale-watch against a live connection
 
@@ -53,6 +49,9 @@ Also untested in anger: clean `SIGTERM` shutdown, which matters for
 ## Smaller gaps
 
 - `move_channel` — reparent a channel; prerequisite for blueprint apply
+- Validate an `application_id` passed to `bot_invite_url`; Discord serves the
+  authorise page for a nonexistent app and only errors client-side, so a typo
+  produces a link that looks fine and fails on click
 - Bulk message deletion (`POST /channels/{id}/messages/bulk-delete`)
 - `edit_message`
 - Channel permission overwrites — currently chale can create a channel but not

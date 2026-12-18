@@ -61,6 +61,10 @@ func argInt(args map[string]any, key string, def int) int {
 		if n, err := v.Int64(); err == nil {
 			return int(n)
 		}
+	case int:
+		return v
+	case int64:
+		return int(v)
 	case float64:
 		return int(v)
 	case string:
@@ -382,6 +386,78 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 			},
 		},
 
+		{
+			Name: "bot_invite_url",
+			Description: "Build the OAuth2 invite link for a Discord application, with the permissions " +
+				"you specify. Use this to add ANOTHER bot to a server, or to re-invite chale with " +
+				"wider permissions. Note that chale cannot add a bot itself — Discord requires a " +
+				"human with Manage Server to open the link and authorise it. This tool only produces " +
+				"the link; it changes nothing.",
+			InputSchema: schema(map[string]any{
+				"application_id": str("The application (client) ID of the bot to invite. " +
+					"Found on its Developer Portal page, or in its existing invite link. " +
+					"Omit to build a link for chale itself."),
+				"permissions": map[string]any{
+					"type":  "array",
+					"items": map[string]any{"type": "string"},
+					"description": "Permission names to grant, e.g. [\"view_channels\",\"send_messages\"]. " +
+						"A raw bitmask number is also accepted. Omit for a bot with no permissions.",
+				},
+				"slash_commands": boolp("Include the applications.commands scope so the bot's slash " +
+					"commands appear. Default true."),
+			}),
+			Handler: func(args map[string]any) (string, error) {
+				appID := argStr(args, "application_id")
+				if appID == "" {
+					// Fall back to chale's own application, read from the token.
+					app, err := fetchApplication(d)
+					if err != nil {
+						return "", fmt.Errorf("no application_id given, and chale could not identify its own: %w", err)
+					}
+					appID = app.ID
+				}
+
+				var names []string
+				if raw, ok := args["permissions"].([]any); ok {
+					for _, v := range raw {
+						names = append(names, fmt.Sprint(v))
+					}
+				}
+				mask, granted, err := parsePermissions(names)
+				if err != nil {
+					return "", err
+				}
+
+				scopes := "bot"
+				if v, ok := args["slash_commands"].(bool); !ok || v {
+					scopes = "bot+applications.commands"
+				}
+
+				url := fmt.Sprintf(
+					"https://discord.com/oauth2/authorize?client_id=%s&permissions=%d&scope=%s",
+					appID, mask, scopes)
+
+				var b strings.Builder
+				fmt.Fprintf(&b, "Invite link for application %s:\n\n  %s\n\n", appID, url)
+				if len(granted) == 0 {
+					b.WriteString("Grants no permissions — the bot will be able to see nothing until\n")
+					b.WriteString("you give it a role, or re-invite it with permissions.\n")
+				} else {
+					b.WriteString("Grants:\n")
+					for _, g := range describePermissions(mask) {
+						fmt.Fprintf(&b, "  - %s\n", g)
+					}
+					if mask&discordPermissions["administrator"] != 0 {
+						b.WriteString("\nWARNING: administrator overrides every other permission and every\n")
+						b.WriteString("channel restriction. Grant it only if you genuinely intend to.\n")
+					}
+				}
+				b.WriteString("\nA human with Manage Server must open this link and authorise it;\n")
+				b.WriteString("no bot, chale included, can add a bot to a server.")
+				return b.String(), nil
+			},
+		},
+
 		// ---------------- write (non-destructive) ----------------
 		{
 			Name:        "send_message",
@@ -565,6 +641,64 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 					return "", err
 				}
 				return fmt.Sprintf("Added role %s to member %s.", role, user), nil
+			},
+		},
+
+		{
+			Name: "move_role",
+			Description: "Move a role up or down the hierarchy. New roles are created at the bottom, " +
+				"where they cannot act on anyone — this is how you lift a bot's role to where it " +
+				"needs to be. A bot can only move roles below its own.",
+			InputSchema: schema(map[string]any{
+				"guild_id": guildArg,
+				"role_id":  str("Role ID to move."),
+				"position": num("Target position. Higher numbers rank higher; use list_roles to see " +
+					"the current ordering."),
+				"dry_run": dryRunField(),
+			}, "role_id", "position"),
+			Handler: func(args map[string]any) (string, error) {
+				g, err := guild(args)
+				if err != nil {
+					return "", err
+				}
+				role, err := required(args, "role_id")
+				if err != nil {
+					return "", err
+				}
+				pos := argInt(args, "position", -1)
+				if pos < 0 {
+					return "", fmt.Errorf("\"position\" is required and must be zero or greater")
+				}
+
+				// Check the hierarchy ceiling up front: Discord reports a bare
+				// "Missing Permissions" for this, which explains nothing.
+				ceiling, ceilingRole, cerr := name.ceiling(g)
+				if cerr == nil && pos >= ceiling {
+					return "", fmt.Errorf(
+						"position %d is at or above chale's own role %q (position %d), and Discord "+
+							"refuses that regardless of permissions. Move chale's role higher in "+
+							"Server Settings -> Roles first — it can only act on roles ranked below it. "+
+							"The highest position chale can move a role to right now is %d",
+						pos, ceilingRole, ceiling, ceiling-1)
+				}
+
+				if isDryRun(args) {
+					detail := ""
+					if cerr == nil {
+						detail = fmt.Sprintf("\nchale's own role sits at position %d, so it can move roles up to position %d.",
+							ceiling, ceiling-1)
+					}
+					return preview(fmt.Sprintf("Would move %s to position %d in %s.%s",
+						name.role(g, role), pos, name.guild(g), detail)), nil
+				}
+
+				// Discord takes a list of {id, position} pairs.
+				_, err = d.do(http.MethodPatch, "/guilds/"+url.PathEscape(g)+"/roles",
+					[]map[string]any{{"id": role, "position": pos}})
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("Moved %s to position %d.", name.role(g, role), pos), nil
 			},
 		},
 

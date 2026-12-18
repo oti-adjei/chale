@@ -250,6 +250,7 @@ func TestMutatingToolsDryRunByDefault(t *testing.T) {
 		"create_channel":     {"name": "new-channel"},
 		"create_role":        {"name": "VIP"},
 		"add_member_role":    {"user_id": "1", "role_id": "2"},
+		"move_role":          {"role_id": "2", "position": 3},
 		"remove_member_role": {"user_id": "1", "role_id": "2", "confirm": true},
 		"delete_channel":     {"channel_id": "1", "confirm": true},
 		"delete_message":     {"channel_id": "1", "message_id": "2", "confirm": true},
@@ -298,6 +299,7 @@ func TestReadToolsAreNotGated(t *testing.T) {
 	readOnly := map[string]bool{
 		"get_server": true, "list_channels": true, "read_messages": true,
 		"list_roles": true, "list_members": true, "list_servers": true,
+		"bot_invite_url": true,
 	}
 	for _, tool := range buildTools(d, testConfig("999")) {
 		if !readOnly[tool.Name] {
@@ -493,4 +495,34 @@ func TestConfigTarget(t *testing.T) {
 			t.Errorf("got %q — an existing .env must be reused", got)
 		}
 	})
+}
+
+// Arguments reach tools from several directions — a JSON decoder (json.Number),
+// a decoder without UseNumber (float64), a CLI string, or Go code calling
+// in-process (int). All must be read consistently.
+func TestArgIntAcceptsEveryNumericForm(t *testing.T) {
+	cases := []struct {
+		name string
+		val  any
+		want int
+	}{
+		{"int", 42, 42},
+		{"int64", int64(42), 42},
+		{"float64", float64(42), 42},
+		{"json.Number", json.Number("42"), 42},
+		{"string", "42", 42},
+		{"missing falls back to the default", nil, 7},
+		{"unparseable string falls back", "not-a-number", 7},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			args := map[string]any{}
+			if c.val != nil {
+				args["n"] = c.val
+			}
+			if got := argInt(args, "n", 7); got != c.want {
+				t.Errorf("argInt(%T %v) = %d, want %d", c.val, c.val, got, c.want)
+			}
+		})
+	}
 }

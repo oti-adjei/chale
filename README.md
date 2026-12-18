@@ -235,13 +235,24 @@ chale call delete_channel channel_id=123456789012345678 confirm=true dry_run=fal
 
 ## Tools
 
-**Read:** `list_servers`, `get_server`, `list_channels`, `read_messages`, `list_roles`, `list_members`
+**Read:** `list_servers`, `get_server`, `list_channels`, `read_messages`,
+`list_roles`, `list_members`, `bot_invite_url`
 
-**Write:** `send_message`, `create_channel`, `create_role`, `add_member_role`
+**Write:** `send_message`, `create_channel`, `create_role`, `add_member_role`,
+`move_role`
 
 **Destructive** — these require `dry_run=false` **and** `confirm=true`:
 `remove_member_role`, `delete_role`, `delete_channel`, `delete_message`,
 `kick_member`, `ban_member`
+
+### Adding another bot
+
+chale cannot add a bot to a server — **no bot can.** Discord requires a human
+with Manage Server to authorise an app through the OAuth2 browser flow.
+
+`bot_invite_url` builds the correct link for any application ID with the
+permissions you name, and `create_role` / `move_role` / `create_channel`
+prepare the server around it. The click stays yours.
 
 Everything under Write and Destructive previews by default.
 
@@ -269,7 +280,7 @@ Everything under Write and Destructive previews by default.
 
 | Piece | State |
 |---|---|
-| `chale serve` — MCP server, 16 tools | Working; create/post/read/delete verified against a live server |
+| `chale serve` — MCP server, 18 tools | Working; create/post/read/delete verified against a live server |
 | `site/` — landing page | Built, deploys as static HTML |
 | `bot/` — slash commands | Built, not deployed (optional second project) |
 | `watch/` — gateway bot, DM conversation | Built, needs a live token to verify |

@@ -146,3 +146,59 @@ func truncate(s string, max int) string {
 	}
 	return s[:max] + "…"
 }
+
+// ceiling reports the highest role position the bot itself holds in a guild.
+//
+// Discord forbids a bot from moving, assigning or deleting any role ranked at
+// or above its own, whatever permissions it has. Knowing the ceiling turns an
+// opaque "Missing Permissions" into an explanation, and lets a dry run refuse
+// before the call is ever made.
+func (n namer) ceiling(guildID string) (int, string, error) {
+	me, err := n.d.get("/users/@me", nil)
+	if err != nil {
+		return 0, "", err
+	}
+	var self struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(me, &self); err != nil {
+		return 0, "", err
+	}
+
+	raw, err := n.d.get(fmt.Sprintf("/guilds/%s/members/%s",
+		url.PathEscape(guildID), url.PathEscape(self.ID)), nil)
+	if err != nil {
+		return 0, "", err
+	}
+	var member struct {
+		Roles []string `json:"roles"`
+	}
+	if err := json.Unmarshal(raw, &member); err != nil {
+		return 0, "", err
+	}
+
+	rolesRaw, err := n.d.get("/guilds/"+url.PathEscape(guildID)+"/roles", nil)
+	if err != nil {
+		return 0, "", err
+	}
+	var roles []struct {
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		Position int    `json:"position"`
+	}
+	if err := json.Unmarshal(rolesRaw, &roles); err != nil {
+		return 0, "", err
+	}
+
+	held := map[string]bool{}
+	for _, id := range member.Roles {
+		held[id] = true
+	}
+	best, bestName := 0, ""
+	for _, r := range roles {
+		if held[r.ID] && r.Position > best {
+			best, bestName = r.Position, r.Name
+		}
+	}
+	return best, bestName, nil
+}
