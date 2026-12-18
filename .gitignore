@@ -3,9 +3,16 @@
 *.token
 
 # build output
+#
+# `go build` with no -o names the binary after its directory, which is how an
+# 11MB watch/watch once reached a commit. Every module's default output name is
+# listed, not just the ones we build deliberately.
 /chale
 /dist/
 /watch/chale-watch
+/watch/watch
+/bot/bot
+/site/site
 
 # vercel
 .vercel/
