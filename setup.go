@@ -476,6 +476,33 @@ func cmdDoctor() error {
 		}
 	}
 
+	// A configured provider that cannot serve a request is the most common
+	// reason chale is silent in Discord, so check it rather than just checking
+	// the variables are present.
+	if key := strings.TrimSpace(os.Getenv("LLM_API_KEY")); key != "" {
+		model := strings.TrimSpace(os.Getenv("LLM_MODEL"))
+		provider := strings.ToLower(strings.TrimSpace(os.Getenv("LLM_PROVIDER")))
+		if provider == "" {
+			provider = "openai"
+		}
+		base := strings.TrimRight(strings.TrimSpace(os.Getenv("LLM_BASE_URL")), "/")
+		if base == "" {
+			if provider == "anthropic" {
+				base = "https://api.anthropic.com"
+			} else {
+				base = "https://api.openai.com/v1"
+			}
+		}
+		fmt.Println()
+		if model == "" {
+			report(false, "model provider", "LLM_MODEL is not set")
+		} else if err := testCompletion(provider, base, key, model); err != nil {
+			report(false, "model provider ("+model+")", err.Error())
+		} else {
+			report(true, "model provider ("+model+")", "replied to a test message")
+		}
+	}
+
 	// Does the configured server actually resolve?
 	guilds, err := fetchGuilds(d)
 	if err != nil {

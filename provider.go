@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -126,6 +127,78 @@ func listModels(provider, baseURL, key string) ([]string, error) {
 	return ids, nil
 }
 
+// testCompletion sends the smallest possible real request.
+//
+// Listing models is NOT proof the key works: a provider will happily enumerate
+// its catalogue for an account with a zero balance, then refuse every
+// completion. Only an actual call proves chale can get a reply, so setup makes
+// one rather than reporting a key as good and leaving the failure for the first
+// Discord message.
+func testCompletion(provider, baseURL, key, model string) error {
+	var url string
+	var body map[string]any
+	headers := map[string]string{"Content-Type": "application/json"}
+
+	if provider == "anthropic" {
+		url = baseURL + "/v1/messages"
+		headers["x-api-key"] = key
+		headers["anthropic-version"] = "2023-06-01"
+		body = map[string]any{
+			"model": model, "max_tokens": 1,
+			"messages": []map[string]string{{"role": "user", "content": "hi"}},
+		}
+	} else {
+		url = baseURL + "/chat/completions"
+		headers["Authorization"] = "Bearer " + key
+		body = map[string]any{
+			"model": model, "max_tokens": 1,
+			"messages": []map[string]string{{"role": "user", "content": "hi"}},
+		}
+	}
+
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
+		return nil
+	}
+
+	// Surface the provider's own wording — "insufficient balance" is far more
+	// useful than "HTTP 400".
+	var e struct {
+		Error struct {
+			Message string `json:"message"`
+			Code    any    `json:"code"`
+		} `json:"error"`
+		Message string `json:"message"`
+	}
+	msg := clipText(raw, 200)
+	if json.Unmarshal(raw, &e) == nil {
+		if e.Error.Message != "" {
+			msg = e.Error.Message
+		} else if e.Message != "" {
+			msg = e.Message
+		}
+	}
+	return fmt.Errorf("%s", msg)
+}
+
 func clipText(b []byte, n int) string {
 	s := strings.TrimSpace(string(b))
 	if len(s) > n {
@@ -195,6 +268,22 @@ func configureProvider(in *bufio.Reader, env map[string]string) bool {
 			fmt.Printf("  Note: %q was not in the provider's list. Saving it anyway —\n", model)
 			fmt.Println("        some providers do not list every model they serve.")
 		}
+	}
+
+	// A model list proves nothing about whether a completion will be served.
+	fmt.Print("  Sending a test message… ")
+	if err := testCompletion(provider, base, key, model); err != nil {
+		fmt.Println("✗")
+		fmt.Printf("    %v\n", err)
+		fmt.Println("    chale will not be able to reply in Discord until this is resolved.")
+		fmt.Print("  Save the settings anyway? [y/N] ")
+		l, _ := in.ReadString('\n')
+		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(l)), "y") {
+			fmt.Println("  Skipped.")
+			return false
+		}
+	} else {
+		fmt.Println("✓ the model replied")
 	}
 
 	env["LLM_PROVIDER"] = provider
