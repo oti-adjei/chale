@@ -26,6 +26,11 @@ type Config struct {
 //	GUILD_ID      default target when a tool omits guild_id
 //	CHALE_GUILDS  "all", or a comma-separated allowlist of server IDs.
 //	              Unset means: only GUILD_ID is reachable.
+//
+// quietConfig suppresses loadConfig's informational logging, so `doctor` can
+// render one clean report and tool output stays unpolluted.
+var quietConfig bool
+
 func loadConfig() (*Config, error) {
 	token := strings.TrimSpace(os.Getenv("BOT_TOKEN"))
 	if token == "" {
@@ -42,7 +47,7 @@ func loadConfig() (*Config, error) {
 	switch {
 	case strings.EqualFold(raw, "all"):
 		c.allowAll = true
-		logf("CHALE_GUILDS=all — every server the bot was invited to is reachable")
+		clogf("CHALE_GUILDS=all — every server the bot was invited to is reachable")
 	case raw != "":
 		for _, id := range strings.Split(raw, ",") {
 			if id = strings.TrimSpace(id); id != "" {
@@ -54,12 +59,12 @@ func loadConfig() (*Config, error) {
 		if c.DefaultGuild != "" {
 			c.allowed[c.DefaultGuild] = true
 		}
-		logf("%d server(s) allowlisted", len(c.allowed))
+		clogf("%d server(s) allowlisted", len(c.allowed))
 	case c.DefaultGuild != "":
 		c.allowed[c.DefaultGuild] = true
-		logf("restricted to the single server in GUILD_ID (set CHALE_GUILDS to widen)")
+		clogf("restricted to the single server in GUILD_ID (set CHALE_GUILDS to widen)")
 	default:
-		logf("warning: neither GUILD_ID nor CHALE_GUILDS is set — no server is reachable")
+		clogf("warning: neither GUILD_ID nor CHALE_GUILDS is set — no server is reachable")
 	}
 
 	return c, nil
@@ -107,4 +112,12 @@ func describeAllowed(c *Config) string {
 		return "(none configured)"
 	}
 	return strings.Join(c.AllowedList(), ", ")
+}
+
+// clogf logs configuration notes unless suppressed.
+func clogf(format string, a ...any) {
+	if quietConfig {
+		return
+	}
+	logf(format, a...)
 }

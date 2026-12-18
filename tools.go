@@ -346,7 +346,39 @@ func buildTools(d *Discord, cfg *Config) []Tool {
 				if err != nil {
 					return "", err
 				}
-				return pretty(raw), nil
+				// Raw member objects carry dozens of fields nobody asked for.
+				var members []struct {
+					Nick  string   `json:"nick"`
+					Roles []string `json:"roles"`
+					Join  string   `json:"joined_at"`
+					User  struct {
+						ID       string `json:"id"`
+						Username string `json:"username"`
+						Global   string `json:"global_name"`
+						Bot      bool   `json:"bot"`
+					} `json:"user"`
+				}
+				if err := json.Unmarshal(raw, &members); err != nil {
+					return pretty(raw), nil
+				}
+				var b strings.Builder
+				fmt.Fprintf(&b, "%d member(s):\n\n", len(members))
+				for _, m := range members {
+					name := m.Nick
+					if name == "" {
+						name = m.User.Global
+					}
+					if name == "" {
+						name = m.User.Username
+					}
+					tag := ""
+					if m.User.Bot {
+						tag = " [bot]"
+					}
+					fmt.Fprintf(&b, "  %s%s\n      id: %s   roles: %d   joined: %s\n",
+						name, tag, m.User.ID, len(m.Roles), m.Join)
+				}
+				return b.String(), nil
 			},
 		},
 

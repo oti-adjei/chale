@@ -39,7 +39,11 @@ func main() {
 }
 
 func run() error {
+	// One .env for the whole project: look in the working directory, then the
+	// repository root, so running from either place works without a second copy
+	// of the same token.
 	loadDotEnv(".env")
+	loadDotEnv("../.env")
 
 	cfg, err := LoadConfig()
 	if err != nil {

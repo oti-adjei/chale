@@ -35,6 +35,10 @@ func main() {
 
 	var err error
 	switch cmd {
+	case "setup":
+		err = cmdSetup()
+	case "doctor":
+		err = cmdDoctor()
 	case "serve":
 		err = cmdServe()
 	case "call":
@@ -62,6 +66,8 @@ func usage() {
 	fmt.Fprint(os.Stderr, `chale — a Discord bot over the Model Context Protocol
 
 Usage:
+  chale setup              Set everything up from just a bot token
+  chale doctor             Check an existing setup and report problems
   chale serve              Run as an MCP server over stdio
   chale tools              List available tools
   chale call <tool> [k=v]  Invoke one tool directly, no MCP client needed
@@ -72,6 +78,7 @@ Configuration (environment, or a .env file in the working directory):
   GUILD_ID    Default server ID (optional; tools accept guild_id explicitly)
 
 Examples:
+  chale setup
   chale call list_channels
   chale call read_messages channel_id=123456789 limit=20
   chale call send_message channel_id=123456789 content="chale, I dey here"

@@ -31,16 +31,43 @@ git clone https://github.com/oti-adjei/chale && cd chale
 go build -o chale .
 ```
 
-## Set up the Discord bot
+## Set up
 
-1. Go to the [Developer Portal](https://discord.com/developers/applications) → **New Application**.
-2. **Bot** tab → **Reset Token** → copy it. This is your `BOT_TOKEN`. Treat it like a password: anyone holding it can act as your bot.
-3. Still on the **Bot** tab, enable **Server Members Intent** if you want `list_members` to work. (It's a privileged intent and off by default.)
-4. **OAuth2 → URL Generator**: tick scope `bot`, then the permissions you actually want (see below). Open the generated URL and invite the bot.
-5. Copy `.env.example` to `.env` and fill in `BOT_TOKEN` and `GUILD_ID`.
+```sh
+chale setup
+```
 
-> Enable **Developer Mode** in Discord (Settings → Advanced) to right-click any
-> server, channel or user and **Copy ID**.
+Create an application at the [Developer Portal](https://discord.com/developers/applications),
+press **Reset Token** on the Bot tab, and paste it when asked. That's the only
+value you type.
+
+Everything else is read from the token: the application ID, the interaction
+public key, your own user ID (you are the application's owner), and the list of
+servers chale has been invited to — so there is no hunting through the portal
+and no Developer Mode right-clicking. `setup` also reports whether the
+privileged intents are enabled, writes a single `.env` at mode 0600, and prints
+the invite URL with the permissions already set.
+
+Run it before inviting the bot and it will give you the invite link and stop;
+run it again afterwards to pick the server.
+
+```sh
+chale doctor     # re-check an existing setup and report what's wrong
+```
+
+`doctor` changes nothing. It verifies the token, checks each intent, lists which
+config values are missing and which are merely optional, and shows every server
+with whether it is allowlisted.
+
+### Privileged intents
+
+Two live on the Bot tab under *Privileged Gateway Intents*:
+
+- **Message Content** — `chale-watch` receives empty messages without it
+- **Server Members** — `list_members` returns 403 without it
+
+Each has a normal and a *limited* variant; a bot in fewer than 100 servers gets
+the limited one, which works identically. `doctor` accepts either.
 
 ### Permissions
 
