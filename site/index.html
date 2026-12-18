@@ -532,7 +532,7 @@
     <div class="term">
       <div class="term-bar"><i></i><i></i><i></i><span>chale call</span></div>
 <pre><span class="c"># works from any shell — no AI client required</span>
-<span class="p">$</span> chale call read_messages channel_id=1044065..12 limit=3
+<span class="p">$</span> chale call read_messages channel_id=8201447..12 limit=3
 
 3 message(s), newest first:
 
@@ -542,9 +542,9 @@
 [2026-12-18T09:12:08Z] ama (msg 1317..77)
   paste am make I look
 
-<span class="p">$</span> chale call send_message channel_id=1044065..12 \
+<span class="p">$</span> chale call send_message channel_id=8201447..12 \
     content=<span class="ok">"fixed — pull latest and try again"</span> dry_run=false
-Sent to channel 1044065..12 (message ID 1317..92).</pre>
+Sent to channel 8201447..12 (message ID 1317..92).</pre>
     </div>
   </div>
 </section>
@@ -710,14 +710,14 @@ Sent to channel 1044065..12 (message ID 1317..92).</pre>
 
 Bot is in 2 server(s):
 
-  HungryBears
-      id: 1044065..06   [<span class="ok">allowlisted</span>]
+  Hobby HQ
+      id: 8201447..06   [<span class="ok">allowlisted</span>]
   Client Project
       id: 9933012..04   [<span class="no">NOT allowlisted — chale will refuse to act here</span>]
 
 <span class="p">$</span> chale call list_channels guild_id=9933012..04
 <span class="no">chale: server 9933012..04 is not allowlisted.</span>
-      chale may only act on: 1044065..06.
+      chale may only act on: 8201447..06.
       <span class="c">To permit it, add the ID to CHALE_GUILDS or set CHALE_GUILDS=all</span></pre>
     </div>
     <p class="lede" style="margin-top:22px">
@@ -739,19 +739,19 @@ Bot is in 2 server(s):
 
     <div class="term">
       <div class="term-bar"><i></i><i></i><i></i><span>dry run → apply</span></div>
-<pre><span class="p">$</span> chale call send_message channel_id=1044065..12 \
+<pre><span class="p">$</span> chale call send_message channel_id=8201447..12 \
     content=<span class="ok">"fixed — pull latest and try again"</span>
 
 <span class="c">DRY RUN — nothing was changed.</span>
 
-Would post to <span class="ok">#bug-reports</span> (1044065..12):
+Would post to <span class="ok">#bug-reports</span> (8201447..12):
 
   fixed — pull latest and try again
 
 <span class="c">To apply this, re-issue the same call with dry_run=false.</span>
 
 <span class="p">$</span> <span class="c">… same call + dry_run=false</span>
-<span class="ok">✓</span> Sent to channel 1044065..12 (message ID 1317..92).</pre>
+<span class="ok">✓</span> Sent to channel 8201447..12 (message ID 1317..92).</pre>
     </div>
 
     <div class="cols">

@@ -447,4 +447,14 @@ stdio; `go test -short` skips it.
 
 ## License
 
-MIT
+Dual-licensed — see [LICENSING.md](LICENSING.md).
+
+- **[AGPL-3.0-or-later](LICENSE)** by default: use it, modify it, self-host it,
+  redistribute it, free forever. Running an *unmodified* copy for your own
+  server carries no obligation. If you run a **modified** chale as a service
+  other people use, you must offer them your source.
+- **Commercial license** if you want to offer it as a hosted service, embed it
+  in a proprietary product, or keep your changes private.
+
+The copyleft is aimed at closed resale, not at you running a bot in your
+Discord.

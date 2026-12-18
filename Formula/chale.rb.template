@@ -18,7 +18,7 @@ class Chale < Formula
   desc "Discord bot over the Model Context Protocol"
   homepage "https://github.com/oti-adjei/chale"
   version "VERSION"
-  license "MIT"
+  license "AGPL-3.0-or-later"
 
   on_macos do
     on_arm do
